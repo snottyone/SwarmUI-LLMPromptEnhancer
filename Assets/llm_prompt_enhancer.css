@@ -40,8 +40,13 @@
 .llmpe-title {
     font-size: 1.1em;
 }
-.llmpe-num {
+.llmpe-line > input.llmpe-num {
+    flex: 0 0 5rem;
     width: 5rem;
+}
+.llmpe-line .auto-number-seedbox {
+    flex: 0 0 9rem;
+    width: 9rem !important;
 }
 .llmpe-hint {
     opacity: 0.75;
