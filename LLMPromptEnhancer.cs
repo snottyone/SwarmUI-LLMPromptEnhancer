@@ -4,6 +4,7 @@ using SwarmUI.Core;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
 using SwarmUI.WebAPI;
+using System.IO;
 
 namespace LLMPromptEnhancerExtension;
 
@@ -45,20 +46,24 @@ public class LLMPromptEnhancer : Extension
         StyleSheetFiles.Add("Assets/llm_prompt_enhancer.css");
         PermEnhance = Permissions.Register(new("llm_prompt_enhancer_use", "Use LLM Prompt Enhancer", "Allows enhancing prompts with the configured language model.", PermissionDefault.USER, PermGroup));
         PermSettings = Permissions.Register(new("llm_prompt_enhancer_settings", "Edit LLM Prompt Enhancer Settings", "Allows changing which LLM server, model and API key the enhancer uses. The server will connect to whatever URL is entered.", PermissionDefault.ADMINS, PermGroup, PermSafetyLevel.RISKY));
-        EnhanceGroup = new("LLM Prompt Enhancer", Toggles: true, Open: false, Description: "Has a language model rewrite the prompt before generating. Server, model and instruction are set on the 'LLM Prompt Enhancer' tab.");
+        EnhanceGroup = new("LLM Prompt Enhancer", Toggles: true, Open: false, Description: "Has a language model rewrite the prompt before generating. Server, model and instruction are set on the 'LLM Enhancer' tab at the bottom.");
         EnhanceMode = T2IParamTypes.Register<string>(new("LLM Enhance Mode",
             "'Every image': each image's prompt is enhanced after its wildcards are filled in - one LLM call per image, the model sees the actual picks and writes around them.\n'Once per Generate': the prompt is enhanced once, with wildcards and other tags kept in place, so every image still gets its own picks - but the model doesn't know them and leaves those parts alone.\nThe prompt box is never changed.",
             "each", GetValues: _ => ["each///Every image (after wildcards are filled in)", "once///Once per Generate (wildcards still vary)"], Group: EnhanceGroup, OrderPriority: 1));
         EnhanceCreativity = T2IParamTypes.Register<double>(new("LLM Enhance Creativity",
-            "The model's temperature: low keeps close to your words, high invents more.",
+            "The model's temperature - how much it invents.\nLower (0.2-0.5): stays close to your prompt, results are similar to each other, tame.\nHigher (0.9-1.2): more variety, longer prompts, strays further from what you wrote.\n0.7 is the middle.\nModel families differ: Mistral about the same, maybe a little lower (0.2-1.0); Gemma about 0.3 higher; Qwen and Llama no change; fine-tunes follow their base model.\nAlso set from the 'LLM' dropdown in the bottom bar (Off switches the enhancer off).",
             "0.7", Min: 0, Max: 2, Step: 0.05, Group: EnhanceGroup, OrderPriority: 2));
         EnhanceInstruction = T2IParamTypes.Register<string>(new("LLM Enhance Instruction",
-            "Optional extra instruction for this generation, eg 'make it a moody film still' or 'keep it short'. Added to the instruction set on the 'LLM Prompt Enhancer' tab.",
+            "Optional extra instruction for this generation, eg 'make it a moody film still' or 'keep it short' - for short tests. Sent after the main instruction (the 'LLM Enhancer' tab at the bottom). 'Add' appends it to the main instruction for good.",
             "", Group: EnhanceGroup, OrderPriority: 3, ViewType: ParamViewType.BIG));
         T2IParamInput.LateSpecialParameterHandlers.Insert(0, EnhanceBeforeWildcards);
         T2IParamInput.LateSpecialParameterHandlers.Add(EnhanceAfterWildcards);
-        API.RegisterAPICall(LLMPromptEnhancerEnhance, true, PermEnhance);
+        API.RegisterAPICall(LLMPromptEnhancerTry, true, PermEnhance);
         API.RegisterAPICall(LLMPromptEnhancerGetSettings, false, PermEnhance);
+        API.RegisterAPICall(LLMPromptEnhancerTempRange, false, PermEnhance);
+        API.RegisterAPICall(LLMPromptEnhancerGetInstruction, false, PermEnhance);
+        API.RegisterAPICall(LLMPromptEnhancerSaveInstruction, true, PermSettings);
+        API.RegisterAPICall(LLMPromptEnhancerAddInstruction, true, PermSettings);
         API.RegisterAPICall(LLMPromptEnhancerSaveSettings, true, PermSettings);
         API.RegisterAPICall(LLMPromptEnhancerListModels, false, PermSettings);
         API.RegisterAPICall(LLMPromptEnhancerSwitchModel, true, PermSettings);
@@ -69,7 +74,8 @@ public class LLMPromptEnhancer : Extension
     /// <param name="instruction">Optional extra instruction.</param>
     /// <param name="temperature">Model temperature.</param>
     /// <param name="cancel">Cancellation.</param>
-    public static async Task<Enhancement> EnhanceAsync(string prompt, string instruction, double temperature, CancellationToken cancel)
+    /// <param name="baseInstruction">The main instruction with its wildcards already filled in (null = instruction.txt as it is).</param>
+    public static async Task<Enhancement> EnhanceAsync(string prompt, string instruction, double temperature, CancellationToken cancel, string baseInstruction = null)
     {
         EnhancerSettings settings = EnhancerSettings.Get();
         ProtectedPrompt protectedPrompt = ProtectedPrompt.Protect(prompt, settings.WildcardExamples);
@@ -77,7 +83,7 @@ public class LLMPromptEnhancer : Extension
         {
             return new(prompt, null);
         }
-        string system = settings.SystemPrompt + protectedPrompt.Instructions();
+        string system = (baseInstruction ?? EnhancerSettings.GetInstruction()) + protectedPrompt.Instructions();
         if (!string.IsNullOrWhiteSpace(instruction))
         {
             system += $"\n\nAdditional instruction: {instruction.Trim()}";
@@ -114,6 +120,29 @@ public class LLMPromptEnhancer : Extension
         }
         string result = protectedPrompt.Restore(answer, notes);
         return new(result, notes.Count == 0 ? null : string.Join("; ", notes));
+    }
+
+    /// <summary>Fills wildcards and other Swarm tags in the instruction ('use these colours: &lt;wildcard:Data/Colour&gt;, ...') with Swarm's own engine,
+    /// seeded from the image's wildcard seed - so the model gets dice rolls it can't make itself. Its own random stream (seed + 7919),
+    /// so the prompt's own picks stay what they are without it.</summary>
+    public static string FillInstruction(string text, T2IParamInput input)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Contains('<'))
+        {
+            return text;
+        }
+        Random saved = input.WildcardRandom;
+        try
+        {
+            input.WildcardRandom = new Random(input.GetWildcardSeed() + 7919);
+            T2IPromptHandling.PromptTagContext context = new() { Input = input, Param = EnhanceInstruction.Type.ID };
+            string filled = T2IPromptHandling.ProcessPromptLike(text.Replace('\0', '\a').Replace("\a", ""), context, false);
+            return (filled ?? text).Replace("\a", "");
+        }
+        finally
+        {
+            input.WildcardRandom = saved;
+        }
     }
 
     /// <summary>Waits for an enhancement inside generation. On failure either stops the image with a readable message or keeps the prompt, per settings.
@@ -156,9 +185,11 @@ public class LLMPromptEnhancer : Extension
         }
         string instruction = input.Get(EnhanceInstruction, "") ?? "";
         Task<Enhancement> task;
+        // Wildcards in the instruction: rolled with the first image's seed, the same for the whole Generate (it's one enhancement).
+        string baseInstruction = FillInstruction(EnhancerSettings.GetInstruction(), input);
         if (input.UserRequestId == 0)
         {
-            task = EnhanceAsync(raw, instruction, temperature, CancellationToken.None);
+            task = EnhanceAsync(raw, instruction, temperature, CancellationToken.None, baseInstruction);
         }
         else
         {
@@ -174,7 +205,7 @@ public class LLMPromptEnhancer : Extension
                 }
             }
             string key = $"{input.SourceSession?.User?.UserID}\n{input.UserRequestId}\n{temperature}\n{instruction}\n{raw}";
-            task = OnceCache.GetOrAdd(key, _ => (now, new Lazy<Task<Enhancement>>(() => EnhanceAsync(raw, instruction, temperature, CancellationToken.None)))).Result.Value;
+            task = OnceCache.GetOrAdd(key, _ => (now, new Lazy<Task<Enhancement>>(() => EnhanceAsync(raw, instruction, temperature, CancellationToken.None, baseInstruction)))).Result.Value;
         }
         string enhanced = WaitForEnhancement(task, input, raw);
         if (enhanced != raw)
@@ -198,7 +229,8 @@ public class LLMPromptEnhancer : Extension
             return;
         }
         string instruction = input.Get(EnhanceInstruction, "") ?? "";
-        string enhanced = WaitForEnhancement(EnhanceAsync(filled, instruction, temperature, CancellationToken.None), input, filled);
+        string baseInstruction = FillInstruction(EnhancerSettings.GetInstruction(), input);
+        string enhanced = WaitForEnhancement(EnhanceAsync(filled, instruction, temperature, CancellationToken.None, baseInstruction), input, filled);
         if (enhanced != filled)
         {
             input.ExtraMeta.TryAdd("original_prompt", filled);
@@ -207,33 +239,110 @@ public class LLMPromptEnhancer : Extension
         }
     }
 
-    /// <summary>API route: enhance a prompt (used by the button next to the prompt box).</summary>
-    [API.APIDescription("Enhances a prompt with the configured language model. Wildcards and other prompt syntax are kept.", "\"prompt\": \"the enhanced prompt\"")]
-    public static async Task<JObject> LLMPromptEnhancerEnhance(Session session,
-        [API.APIParameter("The prompt to enhance.")] string prompt,
-        [API.APIParameter("Optional extra instruction.")] string instruction = "",
-        [API.APIParameter("Model temperature, 0 to 2.")] double temperature = 0.7)
+    /// <summary>API route: the 'Try it' test - fills the prompt's wildcards like a generation would, then enhances it, several times.</summary>
+    [API.APIDescription("Test: fills the prompt's wildcards (and the instruction's) like a generation, then has the model enhance it. 'count' expansions; wildcard_seed -1 = a fresh fill for each, a number = that one fill for all.",
+        "\"results\": [{\"seed\": 123, \"interpreted\": \"...\", \"enhanced\": \"...\", \"note\": \"...\", \"error\": \"...\"}]")]
+    public static async Task<JObject> LLMPromptEnhancerTry(Session session,
+        [API.APIParameter("The prompt, with wildcards as in the prompt box.")] string prompt,
+        [API.APIParameter("How many expansions.")] int count = 3,
+        [API.APIParameter("Wildcard seed: -1 = random for each expansion.")] long wildcard_seed = -1,
+        [API.APIParameter("Model temperature, 0 to 2.")] double temperature = 0.7,
+        [API.APIParameter("Optional extra instruction (the parameter group's).")] string instruction = "")
     {
         if (string.IsNullOrWhiteSpace(prompt))
         {
             return new JObject() { ["error"] = "The prompt is empty." };
         }
+        count = Math.Clamp(count, 1, 20);
+        temperature = Math.Clamp(temperature, 0, 2);
+        JArray results = [];
+        for (int i = 0; i < count; i++)
+        {
+            long seed = wildcard_seed < 0 ? Random.Shared.Next(int.MaxValue) : wildcard_seed % int.MaxValue;
+            JObject item = new() { ["seed"] = seed };
+            try
+            {
+                T2IParamInput input = new(session);
+                input.Set(T2IParamTypes.Seed, seed);
+                input.Set(T2IParamTypes.WildcardSeed, seed);
+                input.Set(T2IParamTypes.Prompt, prompt);
+                input.Set(T2IParamTypes.NegativePrompt, "");
+                input.ApplyLateSpecialLogic();
+                string filled = input.Get(T2IParamTypes.Prompt) ?? "";
+                item["interpreted"] = filled;
+                string baseInstruction = FillInstruction(EnhancerSettings.GetInstruction(), input);
+                Enhancement enhanced = await EnhanceAsync(filled, instruction, temperature, Program.GlobalProgramCancel, baseInstruction);
+                item["enhanced"] = enhanced.Prompt;
+                if (!string.IsNullOrEmpty(enhanced.Note))
+                {
+                    item["note"] = enhanced.Note;
+                }
+            }
+            catch (Exception ex)
+            {
+                string message = ex is InvalidOperationException or SwarmReadableErrorException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}";
+                item["error"] = message;
+                results.Add(item);
+                // The server isn't answering: no point asking it again for the other expansions.
+                if (ex is InvalidOperationException)
+                {
+                    break;
+                }
+                continue;
+            }
+            results.Add(item);
+        }
+        return new JObject() { ["results"] = results };
+    }
+
+    /// <summary>API route: the instruction for the editor (tabs at line starts shown as 3 spaces).</summary>
+    [API.APIDescription("Returns the instruction from instruction.txt, line-start tabs as 3 spaces.", "\"text\": \"...\", \"path\": \"...\"")]
+    public static async Task<JObject> LLMPromptEnhancerGetInstruction(Session session)
+    {
+        return new JObject() { ["text"] = EnhancerSettings.TabsToSpaces(EnhancerSettings.GetInstruction()), ["path"] = Path.GetFullPath(EnhancerSettings.InstructionPath) };
+    }
+
+    /// <summary>API route: save the instruction from the editor (3 spaces at line starts become a tab). Used from the next generation on.</summary>
+    [API.APIDescription("Saves instruction.txt; every 3 spaces at a line start become a tab.", "\"success\": true")]
+    public static async Task<JObject> LLMPromptEnhancerSaveInstruction(Session session, [API.APIParameter("The instruction text.")] string text)
+    {
         try
         {
-            Enhancement enhanced = await EnhanceAsync(prompt, instruction, Math.Clamp(temperature, 0, 2), Program.GlobalProgramCancel);
-            JObject result = new() { ["success"] = true, ["prompt"] = enhanced.Prompt };
-            if (!string.IsNullOrEmpty(enhanced.Note))
-            {
-                result["note"] = enhanced.Note;
-            }
-            return result;
+            EnhancerSettings.WriteInstructionFile(EnhancerSettings.SpacesToTabs(text));
+            return new JObject() { ["success"] = true };
         }
         catch (Exception ex)
         {
-            string message = ex is InvalidOperationException ? ex.Message : $"{ex.GetType().Name}: {ex.Message}";
-            Logs.Warning($"LLM Prompt Enhancer: {message}");
-            return new JObject() { ["error"] = $"LLM Prompt Enhancer: {message}" };
+            return new JObject() { ["error"] = $"Could not save {EnhancerSettings.InstructionPath}: {ex.Message}" };
         }
+    }
+
+    /// <summary>API route: append text to the instruction (the parameter group's Add button).</summary>
+    [API.APIDescription("Appends text to instruction.txt, on a new line.", "\"success\": true")]
+    public static async Task<JObject> LLMPromptEnhancerAddInstruction(Session session, [API.APIParameter("The text to add.")] string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return new JObject() { ["error"] = "Nothing to add." };
+        }
+        try
+        {
+            string current = EnhancerSettings.GetInstruction().TrimEnd('\r', '\n');
+            EnhancerSettings.WriteInstructionFile(current + "\r\n" + EnhancerSettings.SpacesToTabs(text.Trim('\r', '\n')) + "\r\n");
+            return new JObject() { ["success"] = true };
+        }
+        catch (Exception ex)
+        {
+            return new JObject() { ["error"] = $"Could not save {EnhancerSettings.InstructionPath}: {ex.Message}" };
+        }
+    }
+
+    /// <summary>API route: the temperature range for the bottom bar dropdown.</summary>
+    [API.APIDescription("Temperature range for the bottom bar: by model family when that option is on, else the Setup range.", "\"low\": 0.2, \"high\": 1.0, \"family\": \"Mistral\"")]
+    public static async Task<JObject> LLMPromptEnhancerTempRange(Session session)
+    {
+        (double low, double high, string family) = await LLMClient.TempRange(EnhancerSettings.Get());
+        return new JObject() { ["low"] = low, ["high"] = high, ["family"] = family ?? "" };
     }
 
     /// <summary>API route: make the saved model the only loaded LLM (LM Studio only).</summary>
@@ -256,7 +365,7 @@ public class LLMPromptEnhancer : Extension
     }
 
     /// <summary>API route: save the settings.</summary>
-    [API.APIDescription("Saves the enhancer settings. Send 'provider' plus any of: url, model, api_key (omit to keep, \"\" with clear_api_key=true to remove), system_prompt, max_tokens, timeout_seconds, on_error, wildcard_examples.", "\"success\": true, \"settings\": {...}")]
+    [API.APIDescription("Saves the enhancer settings. Send 'provider' plus any of: url, model, api_key (omit to keep, \"\" with clear_api_key=true to remove), max_tokens, timeout_seconds, on_error, wildcard_examples, min_p, temp_in_bar, range_by_family, temp_low, temp_high.", "\"success\": true, \"settings\": {...}")]
     public static async Task<JObject> LLMPromptEnhancerSaveSettings(Session session, JObject raw)
     {
         EnhancerSettings settings = EnhancerSettings.Get().Copy();
@@ -288,9 +397,25 @@ public class LLMPromptEnhancer : Extension
         {
             ps.APIKey = raw.Value<string>("api_key").Trim();
         }
-        if (raw["system_prompt"] is not null)
+        if (raw["min_p"] is not null)
         {
-            settings.SystemPrompt = raw.Value<string>("system_prompt") ?? "";
+            settings.MinP = raw.Value<double>("min_p");
+        }
+        if (raw["temp_in_bar"] is not null)
+        {
+            settings.TempInBar = raw.Value<bool>("temp_in_bar");
+        }
+        if (raw["range_by_family"] is not null)
+        {
+            settings.RangeByFamily = raw.Value<bool>("range_by_family");
+        }
+        if (raw["temp_low"] is not null)
+        {
+            settings.TempLow = raw.Value<double>("temp_low");
+        }
+        if (raw["temp_high"] is not null)
+        {
+            settings.TempHigh = raw.Value<double>("temp_high");
         }
         if (raw["max_tokens"] is not null)
         {

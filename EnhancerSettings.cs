@@ -64,6 +64,21 @@ public class EnhancerSettings
     /// <summary>Whether wildcard placeholders get a few example values from the wildcard file, so the model knows what they stand for.</summary>
     public bool WildcardExamples = true;
 
+    /// <summary>Min P sent with every request (0 = not sent).</summary>
+    public double MinP = 0.05;
+
+    /// <summary>Whether the temperature dropdown is shown in the bottom bar.</summary>
+    public bool TempInBar = true;
+
+    /// <summary>Whether the bottom bar's temperature range follows the model family (Mistral, Gemma) instead of TempLow/TempHigh.</summary>
+    public bool RangeByFamily = true;
+
+    /// <summary>Lowest temperature offered in the bottom bar.</summary>
+    public double TempLow = 0.2;
+
+    /// <summary>Highest temperature offered in the bottom bar.</summary>
+    public double TempHigh = 1.2;
+
     /// <summary>Gets the settings of the current provider (created with its default URL if missing).</summary>
     public ProviderSettings Current
     {
@@ -149,6 +164,81 @@ public class EnhancerSettings
         {
             OnError = "stop";
         }
+        MinP = Math.Round(Math.Clamp(MinP, 0, 1), 3);
+        TempLow = Math.Round(Math.Clamp(TempLow, 0, 2), 1);
+        TempHigh = Math.Round(Math.Clamp(TempHigh, 0, 2), 1);
+        if (TempHigh < TempLow)
+        {
+            (TempLow, TempHigh) = (TempHigh, TempLow);
+        }
+    }
+
+    /// <summary>Path of the instruction file (plain text, tabs for indentation).</summary>
+    public static string InstructionPath => Utilities.CombinePathWithAbsolute(Program.DataDir, "LLMPromptEnhancer/instruction.txt");
+
+    /// <summary>Cached instruction text and the file time it was read at.</summary>
+    private static (DateTime Time, string Text) InstructionCache = (DateTime.MinValue, null);
+
+    /// <summary>Returns the instruction from instruction.txt - re-read when the file changed (edited in Notepad++ or saved from Swarm).
+    /// The first time, the instruction stored in LLMPromptEnhancer.json is moved into the file.</summary>
+    public static string GetInstruction()
+    {
+        lock (FileLock)
+        {
+            try
+            {
+                if (!File.Exists(InstructionPath))
+                {
+                    WriteInstructionFile(Get().SystemPrompt ?? DefaultSystemPrompt);
+                }
+                DateTime time = File.GetLastWriteTimeUtc(InstructionPath);
+                if (InstructionCache.Text is null || time != InstructionCache.Time)
+                {
+                    InstructionCache = (time, File.ReadAllText(InstructionPath));
+                }
+                return InstructionCache.Text;
+            }
+            catch (Exception ex)
+            {
+                Logs.Error($"LLM Prompt Enhancer: could not read {InstructionPath}: {ex.Message}");
+                return InstructionCache.Text ?? Get().SystemPrompt ?? DefaultSystemPrompt;
+            }
+        }
+    }
+
+    /// <summary>Writes the instruction file (text as it goes into the file, with tabs).</summary>
+    public static void WriteInstructionFile(string text)
+    {
+        lock (FileLock)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(InstructionPath)));
+            string temp = InstructionPath + ".tmp";
+            File.WriteAllText(temp, text ?? "");
+            File.Move(temp, InstructionPath, true);
+            InstructionCache = (DateTime.MinValue, null);
+        }
+    }
+
+    /// <summary>File -> editor: each tab at the start of a line becomes 3 spaces.</summary>
+    public static string TabsToSpaces(string text)
+    {
+        return System.Text.RegularExpressions.Regex.Replace(text ?? "", "^\t+", m => new string(' ', m.Length * 3), System.Text.RegularExpressions.RegexOptions.Multiline);
+    }
+
+    /// <summary>Editor -> file: every 3 spaces at the start of a line become a tab (leftover 1-2 spaces stay spaces).</summary>
+    public static string SpacesToTabs(string text)
+    {
+        string unified = (text ?? "").Replace("\r\n", "\n");
+        unified = System.Text.RegularExpressions.Regex.Replace(unified, "^[ \t]+", m =>
+        {
+            int spaces = 0;
+            foreach (char c in m.Value)
+            {
+                spaces += c == '\t' ? 3 : 1;
+            }
+            return new string('\t', spaces / 3) + new string(' ', spaces % 3);
+        }, System.Text.RegularExpressions.RegexOptions.Multiline);
+        return unified.Replace("\n", "\r\n");
     }
 
     /// <summary>Saves the settings and makes them the current ones.</summary>
@@ -185,12 +275,16 @@ public class EnhancerSettings
         {
             ["provider"] = Provider,
             ["providers"] = providers,
-            ["system_prompt"] = SystemPrompt,
-            ["default_system_prompt"] = DefaultSystemPrompt,
             ["max_tokens"] = MaxTokens,
             ["timeout_seconds"] = TimeoutSeconds,
             ["on_error"] = OnError,
-            ["wildcard_examples"] = WildcardExamples
+            ["wildcard_examples"] = WildcardExamples,
+            ["min_p"] = MinP,
+            ["temp_in_bar"] = TempInBar,
+            ["range_by_family"] = RangeByFamily,
+            ["temp_low"] = TempLow,
+            ["temp_high"] = TempHigh,
+            ["instruction_path"] = Path.GetFullPath(InstructionPath)
         };
     }
 

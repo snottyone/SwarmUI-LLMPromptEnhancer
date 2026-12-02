@@ -1,58 +1,8 @@
-.llmpe-button-wrapper {
-    position: relative;
-    width: 0;
-    height: 0;
-}
-.llmpe-button {
-    position: absolute;
-    top: 34px;
-    left: -5px;
-    width: 29px;
-    height: 29px;
-    font-size: 15px;
-    line-height: 29px;
-    padding: 0 !important;
-    text-align: center;
-    border-radius: 1rem !important;
-    cursor: pointer;
-    user-select: none;
-}
-.llmpe-button.llmpe-busy {
-    cursor: wait;
-    opacity: 0.6;
-    animation: llmpe-pulse 1s ease-in-out infinite;
-}
-.llmpe-button.llmpe-failed {
-    outline: 2px solid var(--emphasis, #c33);
-}
-@keyframes llmpe-pulse {
-    0%, 100% { opacity: 0.4; }
-    50% { opacity: 1; }
-}
-.small-window .llmpe-button-wrapper {
-    width: auto;
-    height: auto;
-    display: flex;
-    align-items: center;
-}
-.small-window .llmpe-button {
-    position: static;
-    width: 2.75rem;
-    height: 2.75rem;
-    line-height: 2.75rem;
-    font-size: 1.2rem;
-}
-.llmpe-settings {
-    padding: 1rem;
-    max-width: 60rem;
+.llmpe-tab {
+    padding: 0.5rem 1rem;
     overflow-y: auto;
     height: 100%;
-}
-.llmpe-intro, .llmpe-note {
-    max-width: 50rem;
-}
-.llmpe-note {
-    font-weight: bold;
+    max-width: 70rem;
 }
 .llmpe-row {
     display: flex;
@@ -65,28 +15,72 @@
     align-items: flex-start;
 }
 .llmpe-row > label {
-    flex: 0 0 15rem;
+    flex: 0 0 12rem;
     max-width: 100%;
 }
 .llmpe-row > input.auto-text, .llmpe-row > select.auto-dropdown {
     flex: 1 1 18rem;
-    max-width: 30rem;
+    max-width: 34rem;
 }
 .llmpe-row > input.llmpe-num {
-    flex: 0 0 7rem;
+    flex: 0 0 6rem;
 }
 .llmpe-row > textarea {
     flex: 1 1 25rem;
-    max-width: 40rem;
+    max-width: 50rem;
+}
+.llmpe-seed-row > .auto-input {
+    flex: 0 1 30rem;
 }
 .llmpe-hint {
     opacity: 0.75;
     font-size: 0.9em;
 }
-.llmpe-test-out {
+.llmpe-setup-needed {
+    background-color: #b02a2a !important;
+    color: #fff !important;
+    font-weight: bold;
+}
+.llmpe-instruction-box {
     flex: 1 1 25rem;
-    max-width: 40rem;
+    max-width: 50rem;
+}
+.llmpe-preview {
+    white-space: pre-wrap;
+    tab-size: 3;
+    word-break: break-word;
+    font-size: 0.9em;
+    max-height: 9em;
+    overflow: hidden;
+    border: 1px solid var(--light-border, #555);
+    border-radius: 0.3rem;
+    padding: 0.3rem 0.5rem;
+}
+.llmpe-edit-text {
+    width: 100%;
+    tab-size: 3;
+    white-space: pre;
+    resize: vertical;
+}
+.llmpe-modal-body .llmpe-row > label {
+    flex: 0 0 13rem;
+}
+.llmpe-try-out {
+    max-width: 70rem;
+}
+.llmpe-try-result {
+    border-top: 1px solid var(--light-border, #555);
+    padding: 0.4rem 0;
     white-space: pre-wrap;
     word-break: break-word;
-    min-height: 2rem;
+}
+.llmpe-try-head {
+    opacity: 0.75;
+    font-size: 0.9em;
+}
+.llmpe-try-error {
+    color: var(--emphasis, #e55);
+}
+.llmpe-add-row {
+    margin: 0 0 0.5rem 0;
 }

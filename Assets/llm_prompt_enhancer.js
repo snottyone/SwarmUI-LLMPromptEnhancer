@@ -1,4 +1,5 @@
-/** LLM Prompt Enhancer: the enhance button next to the prompt box, and the settings tab. */
+/** LLM Prompt Enhancer: the 'LLM Enhancer' bottom tab (model, instruction, Try it), its Setup and Edit popups,
+ * the 'LLM' temperature dropdown in the bottom bar, the Add button in the parameter group, and the three prompt lines in the image info. */
 class LLMPromptEnhancerUI {
 
     constructor() {
@@ -6,286 +7,238 @@ class LLMPromptEnhancerUI {
         this.settings = null;
         /** Whether this user may change the settings. */
         this.canEdit = false;
-        /** Provider shown in the settings form. */
+        /** Provider shown in the Setup popup. */
         this.shownProvider = null;
-        /** The prompt before the last enhancement, for undo. */
-        this.undoText = null;
-        /** Whether a request from the button is running. */
-        this.busy = false;
-        /** The button element. */
-        this.button = null;
-        /** Whether Save should remove the shown provider's stored key. */
+        /** Whether Save in Setup should remove the shown provider's stored key. */
         this.clearKeyPending = false;
+        /** Bottom bar temperature range {low, high, family}. */
+        this.range = { low: 0.2, high: 1.2, family: '' };
+        /** Whether a Try it run is going. */
+        this.trying = false;
+        /** The Try it run to stop at the next expansion. */
+        this.stopTry = false;
     }
 
-    /** Adds the enhance button next to the prompt box's '+' button. */
-    addButton() {
-        if (document.getElementById('llmpe_enhance_button')) {
+    /** Group toggle checkbox of the parameter group. */
+    groupToggle() {
+        return document.getElementById('input_group_content_llmpromptenhancer_toggle');
+    }
+
+    /** The temperature parameter's number box. */
+    tempInput() {
+        return document.getElementById('input_llmenhancecreativity');
+    }
+
+    /** A '?' button plus its popover (Swarm's own), for a field of ours. */
+    help(id, name, text) {
+        let pop = makeGenericPopover(id, name, 'LLM Enhancer', text, '');
+        let holder = document.getElementById('llmpe_popovers');
+        if (holder && !document.getElementById(`popover_${id}`)) {
+            holder.insertAdjacentHTML('beforeend', pop);
+        }
+        return `<span class="auto-input-qbutton info-popover-button" onclick="doPopover('${id}', arguments[0])">?</span>`;
+    }
+
+    // ---------------------------------------------------------------- bottom tab
+
+    /** Adds the bottom tab (after Image History), the popovers holder and the two popups. */
+    injectTab() {
+        let nav = document.getElementById('bottombartabcollection');
+        let content = document.getElementById('t2i_bottom_bar_content');
+        if (!nav || !content || document.getElementById('llmpe_tab')) {
             return;
         }
-        let plusWrapper = document.querySelector('.alt-text-add-button-wrapper');
-        if (!plusWrapper) {
-            return;
+        document.body.insertAdjacentHTML('beforeend', `<div id="llmpe_popovers"></div>`);
+        let li = document.createElement('li');
+        li.className = 'nav-item';
+        li.setAttribute('role', 'presentation');
+        li.innerHTML = `<a class="nav-link translate" data-bs-toggle="tab" href="#llmpe_tab" id="llmpe_tab_button" aria-selected="false" tabindex="-1" role="tab">LLM Enhancer</a>`;
+        nav.appendChild(li);
+        let pane = document.createElement('div');
+        pane.className = 'tab-pane genpage-bottom-tab';
+        pane.id = 'llmpe_tab';
+        pane.setAttribute('role', 'tabpanel');
+        pane.innerHTML = this.tabHtml();
+        content.appendChild(pane);
+        document.body.insertAdjacentHTML('beforeend', this.setupModalHtml() + this.editModalHtml());
+        let navLink = li.querySelector('a');
+        if (typeof genTabLayout !== 'undefined' && genTabLayout) {
+            let tab = new MovableGenTab(navLink, genTabLayout);
+            genTabLayout.managedTabs.push(tab);
+            if (genTabLayout.managedTabContainers.length > 0) {
+                tab.contentElem.style.height = '100%';
+                tab.contentElem.style.width = '100%';
+                if (!genTabLayout.managedTabContainers.includes(tab.contentElem.parentElement)) {
+                    genTabLayout.managedTabContainers.push(tab.contentElem.parentElement);
+                }
+                tab.update();
+                tab.navElem.addEventListener('click', () => browserUtil.makeVisible(tab.contentElem));
+                genTabLayout.reapplyPositions();
+            }
         }
-        let wrapper = createSpan(null, 'llmpe-button-wrapper');
-        this.button = createSpan('llmpe_enhance_button', 'basic-button llmpe-button', '&#x2728;');
-        this.button.title = 'Enhance the prompt with an LLM (wildcards are kept).\nShift+click: undo the last enhancement.';
-        this.button.addEventListener('click', (e) => {
-            if (e.shiftKey) {
-                this.undo();
-            }
-            else {
-                this.enhancePromptBox();
-            }
+        navLink.addEventListener('click', () => {
+            this.loadSettings();
+            this.loadInstructionPreview();
         });
-        wrapper.appendChild(this.button);
-        plusWrapper.after(wrapper);
+        this.hookTab();
     }
 
-    /** Reads the generation group's creativity and instruction, if those controls exist. */
-    currentOptions() {
-        let temperature = 0.7;
-        let instruction = '';
-        let tempElem = document.getElementById('input_llmenhancecreativity');
-        if (tempElem && tempElem.value !== '') {
-            temperature = parseFloat(tempElem.value);
-        }
-        let instrElem = document.getElementById('input_llmenhanceinstruction');
-        if (instrElem) {
-            instruction = instrElem.value;
-        }
-        return { temperature: isNaN(temperature) ? 0.7 : temperature, instruction: instruction };
+    /** Markup of the bottom tab. */
+    tabHtml() {
+        this.help('llmpe_try_seed', 'Wildcard seed', '-1 (the dice): a fresh wildcard fill for every expansion.<br>A number: that one fill for all expansions - the same interpreted prompt and the same instruction picks, so you see only what the model varies. The recycle button takes the wildcard seed of the image shown.');
+        let seedBox = makeNumberInput(null, 'llmpe_try_seed', 'llmpe_try_seed', 'Wildcard seed', '', -1, -1, 2147483647, 1, 'seed', false, true);
+        return `<div class="llmpe-tab">
+            <div class="llmpe-row">
+                <button class="basic-button" id="llmpe_setup_button">Setup</button>
+                <span id="llmpe_readonly_note" class="llmpe-hint" style="display:none">Only an admin can change these settings.</span>
+            </div>
+            <div class="llmpe-row">
+                <label for="llmpe_model">Model ${this.help('llmpe_model', 'Model', 'The language model that rewrites your prompts. List asks the server which models it has and opens the list. Takes effect when you click Save (with LM Studio, Save also unloads the other models and loads this one).')}</label>
+                <select id="llmpe_model" class="auto-dropdown"></select>
+                <button class="basic-button" id="llmpe_list_models">List</button>
+                <span id="llmpe_models_state" class="llmpe-hint"></span>
+            </div>
+            <div class="llmpe-row">
+                <label for="llmpe_wc_examples">Wildcard examples ${this.help('llmpe_wc_examples', 'Wildcard examples', 'Only matters in the \'Once per Generate\' mode, where the model sees wildcards instead of their picks: it then gets a few lines of each wildcard file, so it knows what a placeholder stands for.')}</label>
+                <input type="checkbox" id="llmpe_wc_examples">
+            </div>
+            <div class="llmpe-row">
+                <label></label>
+                <button class="basic-button" id="llmpe_save">Save</button>
+                <span id="llmpe_save_state" class="llmpe-hint"></span>
+            </div>
+            <div class="llmpe-row llmpe-row-top">
+                <label>Instruction ${this.help('llmpe_instruction', 'Instruction', 'What the model is told to do with each prompt (its system message). Stored in instruction.txt in Swarm\'s Data folder - a plain text file you can also edit in Notepad++: a tab there is 3 spaces in the Edit popup. Lines starting with # are normal text and are sent to the model.<br>Swarm wildcards work in it, eg <code>Use these colours only for her clothes; you don\'t have to use all of them: &lt;wildcard:Data/Colour&gt;, &lt;wildcard:Data/Colour&gt;</code> - filled in for every image with the image\'s wildcard seed, so the model gets real dice rolls (a model asked to pick a colour always picks the same few).<br>Saving takes effect from the next image on.')}</label>
+                <div class="llmpe-instruction-box">
+                    <div id="llmpe_instruction_preview" class="llmpe-preview"></div>
+                    <div id="llmpe_instruction_info" class="llmpe-hint"></div>
+                </div>
+                <button class="basic-button" id="llmpe_edit_instruction">Edit</button>
+            </div>
+            <h4>Try it</h4>
+            <div class="llmpe-row llmpe-row-top">
+                <label for="llmpe_try_prompt">Prompt ${this.help('llmpe_try_prompt', 'Try it', 'Runs your prompt through the whole thing like a generation would - wildcards filled in (in the prompt and in the instruction), then the model - as many times as Expansions says, with the saved model and settings and the temperature from the bottom bar / parameter group. Each result shows its wildcard seed, the prompt after the wildcards (Interpreted) and what the model made of it (Enhanced).')}</label>
+                <textarea id="llmpe_try_prompt" class="auto-text-block" rows="3" placeholder="a cat in a &lt;wildcard:hats&gt; on a rooftop"></textarea>
+            </div>
+            <div class="llmpe-row">
+                <label for="llmpe_try_count">Expansions ${this.help('llmpe_try_count', 'Expansions', 'How many times the prompt is enhanced. At least 3: one answer says nothing about what the model does with a prompt.')}</label>
+                <input type="number" id="llmpe_try_count" class="auto-text llmpe-num" min="3" max="20" step="1" value="3">
+            </div>
+            <div class="llmpe-row llmpe-seed-row">
+                ${seedBox}
+            </div>
+            <div class="llmpe-row">
+                <label></label>
+                <button class="basic-button" id="llmpe_try_run">Enhance</button>
+                <span id="llmpe_try_state" class="llmpe-hint"></span>
+            </div>
+            <div id="llmpe_try_out" class="llmpe-try-out"></div>
+        </div>`;
     }
 
-    /** Sends the prompt box's text to the LLM and puts the answer in its place. */
-    enhancePromptBox() {
-        if (this.busy) {
-            return;
-        }
-        let box = getRequiredElementById('alt_prompt_textbox');
-        let original = box.value;
-        if (original.trim() == '') {
-            showError('LLM Prompt Enhancer: the prompt is empty.');
-            return;
-        }
-        let options = this.currentOptions();
-        this.setBusy(true);
-        genericRequest('LLMPromptEnhancerEnhance', { prompt: original, instruction: options.instruction, temperature: options.temperature }, data => {
-            this.setBusy(false);
-            if (box.value != original) {
-                showError('LLM Prompt Enhancer: the prompt was changed while the LLM was working - the answer was not inserted.');
-                return;
-            }
-            this.undoText = original;
-            box.value = data.prompt;
-            triggerChangeFor(box);
-            this.button.title = 'Enhance the prompt with an LLM (wildcards are kept).\nShift+click: undo the last enhancement (available now).';
-        }, 0, e => {
-            this.setBusy(false, true);
-            showError(e);
-        });
+    /** Markup of the Setup popup (Swarm's modal markup). */
+    setupModalHtml() {
+        return `<div class="modal" tabindex="-1" role="dialog" id="llmpe_setup_modal"><div class="modal-dialog" role="document"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">LLM Enhancer Setup</h5></div>
+            <div class="modal-body llmpe-modal-body">
+                <div class="llmpe-row">
+                    <label for="llmpe_provider">Provider ${this.help('llmpe_provider', 'Provider', 'Which kind of server runs the model: LM Studio, Ollama, OpenRouter (online, needs an API key) or any other server that speaks the OpenAI chat API.')}</label>
+                    <select id="llmpe_provider" class="auto-dropdown"></select>
+                </div>
+                <div class="llmpe-row">
+                    <label for="llmpe_url">Server URL ${this.help('llmpe_url', 'Server URL', 'Address of the server\'s OpenAI-compatible API, ending in /v1 - eg http://192.168.1.20:1234/v1 for LM Studio on another PC. Default puts the provider\'s usual address on this PC back.')}</label>
+                    <input type="text" id="llmpe_url" class="auto-text" spellcheck="false" autocomplete="off">
+                    <button class="basic-button" id="llmpe_url_default">Default</button>
+                </div>
+                <div class="llmpe-row">
+                    <label for="llmpe_key">API key ${this.help('llmpe_key', 'API key', 'Only for servers that need one (OpenRouter). Stored on the Swarm server, never sent back to the browser. Remove deletes the stored key when you Save.')}</label>
+                    <input type="password" id="llmpe_key" class="auto-text" spellcheck="false" autocomplete="new-password">
+                    <button class="basic-button" id="llmpe_key_clear">Remove</button>
+                    <span id="llmpe_key_state" class="llmpe-hint"></span>
+                </div>
+                <div class="llmpe-row">
+                    <label for="llmpe_max_tokens">Max answer length ${this.help('llmpe_max_tokens', 'Max answer length', 'The longest answer the model may give, in tokens (a token is about 3/4 of a word). Thinking models need much more, as their thinking counts too.')}</label>
+                    <input type="number" id="llmpe_max_tokens" class="auto-text llmpe-num" min="16" max="32000" step="1">
+                </div>
+                <div class="llmpe-row">
+                    <label for="llmpe_timeout">Timeout ${this.help('llmpe_timeout', 'Timeout', 'Seconds to wait for an answer before giving up. The first request after a model change can take long, as the server loads the model.')}</label>
+                    <input type="number" id="llmpe_timeout" class="auto-text llmpe-num" min="5" max="3600" step="1">
+                </div>
+                <div class="llmpe-row">
+                    <label for="llmpe_on_error">If the LLM fails ${this.help('llmpe_on_error', 'If the LLM fails', 'While generating: stop the image with the error, or generate it with the prompt as it is (the error is then noted in the image info).')}</label>
+                    <select id="llmpe_on_error" class="auto-dropdown">
+                        <option value="stop">Stop with the error</option>
+                        <option value="original">Generate with the unchanged prompt</option>
+                    </select>
+                </div>
+                <div class="llmpe-row">
+                    <label for="llmpe_min_p">Min P ${this.help('llmpe_min_p', 'Min P', 'Drops very unlikely words, so you can run a higher temperature without the model drifting into nonsense.<br>Higher (0.1-0.2): stricter, less varied.<br>Lower (0.01-0.03): more variety, more nonsense at high temperatures.<br>0 = off. 0.05 is the usual value.<br>Sent with every request; servers that don\'t know it ignore it.')}</label>
+                    <input type="number" id="llmpe_min_p" class="auto-text llmpe-num" min="0" max="1" step="0.01">
+                </div>
+                <div class="llmpe-row">
+                    <label for="llmpe_temp_in_bar">Temp in bottom bar ${this.help('llmpe_temp_in_bar', 'Temp in bottom bar', 'Shows the \'LLM\' dropdown next to the model in the bottom bar: it shows the temperature in use and sets it; Off switches the enhancer off.')}</label>
+                    <input type="checkbox" id="llmpe_temp_in_bar">
+                </div>
+                <div class="llmpe-row">
+                    <label for="llmpe_range_by_family">Range by model family ${this.help('llmpe_range_by_family', 'Range by model family', 'The bottom bar offers the temperatures that suit the model\'s family: Mistral 0.2-1.0, Gemma 0.5-1.5 (the family as LM Studio reports it, else from the model name). Other families, or when this is off: the range below.')}</label>
+                    <input type="checkbox" id="llmpe_range_by_family">
+                </div>
+                <div class="llmpe-row">
+                    <label for="llmpe_temp_low">Temperature range ${this.help('llmpe_temp_range', 'Temperature range', 'Lowest and highest temperature the bottom bar offers.<br>Lower (0.2-0.5): stays close to your prompt, results are similar to each other, tame.<br>Higher (0.9-1.2): more variety, longer prompts, strays further from what you wrote.<br>0.7 is the middle.<br>Model families differ: Mistral about the same, maybe a little lower (0.2-1.0); Gemma about 0.3 higher; Qwen and Llama no change; fine-tunes follow their base model.')}</label>
+                    <input type="number" id="llmpe_temp_low" class="auto-text llmpe-num" min="0" max="2" step="0.1">
+                    <span>to</span>
+                    <input type="number" id="llmpe_temp_high" class="auto-text llmpe-num" min="0" max="2" step="0.1">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <span class="modal_error_bottom" id="llmpe_setup_error"></span>
+                <button type="button" class="btn btn-primary basic-button" id="llmpe_setup_save">Save</button>
+                <button type="button" class="btn btn-secondary basic-button" id="llmpe_setup_cancel">Cancel</button>
+            </div>
+        </div></div></div>`;
     }
 
-    /** Puts the prompt from before the last enhancement back. */
-    undo() {
-        if (this.undoText == null) {
-            showError('LLM Prompt Enhancer: nothing to undo.');
-            return;
-        }
-        let box = getRequiredElementById('alt_prompt_textbox');
-        box.value = this.undoText;
-        this.undoText = null;
-        triggerChangeFor(box);
-        this.button.title = 'Enhance the prompt with an LLM (wildcards are kept).\nShift+click: undo the last enhancement.';
+    /** Markup of the instruction editor popup. */
+    editModalHtml() {
+        return `<div class="modal" tabindex="-1" role="dialog" id="llmpe_edit_modal"><div class="modal-dialog modal-xl" role="document"><div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">Edit LLM Instruction</h5></div>
+            <div class="modal-body">
+                <div class="llmpe-hint" id="llmpe_edit_path"></div>
+                <textarea id="llmpe_edit_text" class="auto-text auto-text-block llmpe-edit-text" rows="25" spellcheck="false"></textarea>
+            </div>
+            <div class="modal-footer">
+                <span class="modal_error_bottom" id="llmpe_edit_error"></span>
+                <button type="button" class="btn btn-primary basic-button" id="llmpe_edit_save">Save</button>
+                <button type="button" class="btn btn-secondary basic-button" id="llmpe_edit_cancel">Cancel</button>
+            </div>
+        </div></div></div>`;
     }
 
-    /** Shows the button as working / failed / normal. */
-    setBusy(busy, failed = false) {
-        this.busy = busy;
-        if (!this.button) {
-            return;
-        }
-        this.button.classList.toggle('llmpe-busy', busy);
-        this.button.classList.toggle('llmpe-failed', failed);
-        if (failed) {
-            setTimeout(() => this.button.classList.remove('llmpe-failed'), 4000);
-        }
-    }
-
-    /** Loads the settings into the settings tab. */
-    loadSettings() {
-        if (!document.getElementById('llmpe_provider')) {
-            return;
-        }
-        genericRequest('LLMPromptEnhancerGetSettings', {}, data => {
-            this.settings = data.settings;
-            this.canEdit = data.can_edit;
-            this.fillForm();
-        }, 0, e => {
-            console.log(`LLM Prompt Enhancer: could not load settings: ${e}`);
-        });
-    }
-
-    /** Fills the settings form from this.settings. */
-    fillForm() {
-        let s = this.settings;
-        let select = getRequiredElementById('llmpe_provider');
-        select.innerHTML = '';
-        for (let id of Object.keys(s.providers)) {
-            let option = document.createElement('option');
-            option.value = id;
-            option.textContent = s.providers[id].name;
-            select.appendChild(option);
-        }
-        select.value = s.provider;
-        this.shownProvider = s.provider;
-        this.showProvider();
-        getRequiredElementById('llmpe_system').value = s.system_prompt;
-        getRequiredElementById('llmpe_max_tokens').value = s.max_tokens;
-        getRequiredElementById('llmpe_timeout').value = s.timeout_seconds;
-        getRequiredElementById('llmpe_on_error').value = s.on_error;
-        getRequiredElementById('llmpe_wc_examples').checked = s.wildcard_examples;
-        getRequiredElementById('llmpe_readonly_note').style.display = this.canEdit ? 'none' : 'block';
-        let tab = document.querySelector('.llmpe-settings');
-        for (let elem of tab.querySelectorAll('input, select, textarea, button')) {
-            if (elem.closest('.llmpe-row') && !['llmpe_test_in', 'llmpe_test_run'].includes(elem.id)) {
-                elem.disabled = !this.canEdit;
-            }
-        }
-    }
-
-    /** Shows the selected provider's URL / model / key state. */
-    showProvider() {
-        this.clearKeyPending = false;
-        let p = this.settings.providers[this.shownProvider];
-        getRequiredElementById('llmpe_url').value = p.url;
-        getRequiredElementById('llmpe_model').value = p.model;
-        getRequiredElementById('llmpe_key').value = '';
-        getRequiredElementById('llmpe_key').placeholder = p.has_key ? '(a key is stored - type to replace it)' : (this.shownProvider == 'openrouter' ? 'required for OpenRouter' : 'usually not needed');
-        getRequiredElementById('llmpe_key_state').textContent = p.has_key ? 'key stored' : '';
-        getRequiredElementById('llmpe_model_pick').innerHTML = '';
-        getRequiredElementById('llmpe_model_pick_row').style.display = 'none';
-        getRequiredElementById('llmpe_models_state').textContent = '';
-    }
-
-    /** Keeps the edits of the shown provider in the working copy (so switching back and forth keeps them). */
-    rememberProviderEdits() {
-        if (!this.shownProvider) {
-            return;
-        }
-        let p = this.settings.providers[this.shownProvider];
-        p.url = getRequiredElementById('llmpe_url').value.trim();
-        p.model = getRequiredElementById('llmpe_model').value.trim();
-        p.pending_key = getRequiredElementById('llmpe_key').value.trim();
-    }
-
-    /** Asks the server which models the shown provider has. */
-    loadModels() {
-        let state = getRequiredElementById('llmpe_models_state');
-        state.textContent = 'asking...';
-        genericRequest('LLMPromptEnhancerListModels', {
-            provider: this.shownProvider,
-            url: getRequiredElementById('llmpe_url').value.trim(),
-            api_key: getRequiredElementById('llmpe_key').value.trim()
-        }, data => {
-            let pick = getRequiredElementById('llmpe_model_pick');
-            let modelBox = getRequiredElementById('llmpe_model');
-            let current = modelBox.value.trim();
-            pick.innerHTML = '';
-            let first = document.createElement('option');
-            first.value = '';
-            first.textContent = current == '' || data.models.includes(current) ? '(choose a model)' : `(keep '${current}' - not on the server)`;
-            pick.appendChild(first);
-            for (let model of data.models) {
-                let option = document.createElement('option');
-                option.value = model;
-                // size / parameters / quant, when the server tells them (LM Studio, Ollama)
-                let label = data.labels ? data.labels[model] : null;
-                option.textContent = label ? `${model}  —  ${label}` : model;
-                pick.appendChild(option);
-            }
-            pick.value = data.models.includes(current) ? current : '';
-            getRequiredElementById('llmpe_model_pick_row').style.display = data.models.length == 0 ? 'none' : '';
-            state.textContent = data.models.length == 0 ? 'the server has no models loaded' : `${data.models.length} models - pick one below, then Save`;
-            if (current == '' && data.models.length == 1) {
-                modelBox.value = data.models[0];
-                pick.value = data.models[0];
-            }
-        }, 0, e => {
-            state.textContent = e;
-        });
-    }
-
-    /** Saves the form. */
-    save() {
-        let state = getRequiredElementById('llmpe_save_state');
-        let key = getRequiredElementById('llmpe_key').value.trim();
-        let input = {
-            provider: this.shownProvider,
-            url: getRequiredElementById('llmpe_url').value.trim(),
-            model: getRequiredElementById('llmpe_model').value.trim(),
-            system_prompt: getRequiredElementById('llmpe_system').value,
-            max_tokens: parseInt(getRequiredElementById('llmpe_max_tokens').value) || 400,
-            timeout_seconds: parseInt(getRequiredElementById('llmpe_timeout').value) || 120,
-            on_error: getRequiredElementById('llmpe_on_error').value,
-            wildcard_examples: getRequiredElementById('llmpe_wc_examples').checked
-        };
-        if (key != '') {
-            input.api_key = key;
-        }
-        else if (this.clearKeyPending) {
-            input.clear_api_key = true;
-        }
-        state.textContent = 'saving...';
-        genericRequest('LLMPromptEnhancerSaveSettings', input, data => {
-            this.clearKeyPending = false;
-            this.settings = data.settings;
-            this.fillForm();
-            let saved = `Saved - using ${this.settings.providers[this.settings.provider].name}.`;
-            state.textContent = saved;
-            // LM Studio: swap the model now (unload the others, load this one) instead of piling up models
-            if (this.settings.provider == 'lmstudio') {
-                state.textContent = `${saved} Switching the model in LM Studio...`;
-                genericRequest('LLMPromptEnhancerSwitchModel', {}, sw => {
-                    state.textContent = sw.message ? `${saved} ${sw.message}.` : saved;
-                }, 0, e => {
-                    state.textContent = `${saved} Model switch failed: ${e}`;
-                });
-            }
-        }, 0, e => {
-            state.textContent = e;
-        });
-    }
-
-    /** Marks the shown provider's stored key for removal at the next Save. */
-    clearKey() {
-        getRequiredElementById('llmpe_key').value = '';
-        this.clearKeyPending = true;
-        getRequiredElementById('llmpe_key_state').textContent = 'the key will be removed when you Save';
-    }
-
-    /** Runs the 'Try it' box. */
-    test() {
-        let input = getRequiredElementById('llmpe_test_in').value;
-        let out = getRequiredElementById('llmpe_test_out');
-        if (input.trim() == '') {
-            out.textContent = 'Type a prompt first.';
-            return;
-        }
-        out.textContent = 'asking the model (uses the SAVED settings)...';
-        let options = this.currentOptions();
-        let started = Date.now();
-        genericRequest('LLMPromptEnhancerEnhance', { prompt: input, instruction: options.instruction, temperature: options.temperature }, data => {
-            out.textContent = `${data.prompt}\n\n(${((Date.now() - started) / 1000).toFixed(1)} s)`;
-        }, 0, e => {
-            out.textContent = e;
-        });
-    }
-
-    /** Hooks up the settings tab's controls. */
-    initSettingsTab() {
-        if (!document.getElementById('llmpe_provider')) {
-            return;
+    /** Hooks up the tab's and popups' controls. */
+    hookTab() {
+        getRequiredElementById('llmpe_setup_button').addEventListener('click', () => this.openSetup());
+        getRequiredElementById('llmpe_list_models').addEventListener('click', () => this.listModels());
+        getRequiredElementById('llmpe_save').addEventListener('click', () => this.saveTab());
+        getRequiredElementById('llmpe_edit_instruction').addEventListener('click', () => this.openEditor());
+        getRequiredElementById('llmpe_try_run').addEventListener('click', () => this.tryIt());
+        // Swarm's recycle button only knows parameters: ours takes the shown image's wildcard seed.
+        let reuse = document.querySelector('#llmpe_tab .seed-reuse-button');
+        if (reuse) {
+            reuse.removeAttribute('onclick');
+            reuse.title = 'Reuse the wildcard seed of the image shown';
+            reuse.addEventListener('click', () => {
+                if (!currentMetadataVal) {
+                    return;
+                }
+                try {
+                    let params = JSON.parse(currentMetadataVal).sui_image_params;
+                    if (params && 'wildcardseed' in params) {
+                        getRequiredElementById('llmpe_try_seed').value = params.wildcardseed;
+                    }
+                }
+                catch (e) {
+                }
+            });
         }
         getRequiredElementById('llmpe_provider').addEventListener('change', () => {
             this.rememberProviderEdits();
@@ -299,27 +252,558 @@ class LLMPromptEnhancerUI {
         getRequiredElementById('llmpe_url_default').addEventListener('click', () => {
             getRequiredElementById('llmpe_url').value = this.settings.providers[this.shownProvider].default_url;
         });
-        getRequiredElementById('llmpe_system_default').addEventListener('click', () => {
-            getRequiredElementById('llmpe_system').value = this.settings.default_system_prompt;
+        getRequiredElementById('llmpe_key_clear').addEventListener('click', () => {
+            getRequiredElementById('llmpe_key').value = '';
+            this.clearKeyPending = true;
+            getRequiredElementById('llmpe_key_state').textContent = 'removed when you Save';
         });
-        getRequiredElementById('llmpe_load_models').addEventListener('click', () => this.loadModels());
-        getRequiredElementById('llmpe_model_pick').addEventListener('change', () => {
-            let picked = getRequiredElementById('llmpe_model_pick').value;
-            if (picked != '') {
-                getRequiredElementById('llmpe_model').value = picked;
+        getRequiredElementById('llmpe_setup_save').addEventListener('click', () => this.saveSetup());
+        getRequiredElementById('llmpe_setup_cancel').addEventListener('click', () => $('#llmpe_setup_modal').modal('hide'));
+        getRequiredElementById('llmpe_edit_save').addEventListener('click', () => this.saveEditor());
+        getRequiredElementById('llmpe_edit_cancel').addEventListener('click', () => $('#llmpe_edit_modal').modal('hide'));
+    }
+
+    /** Loads the settings, then fills the tab and the bottom bar. */
+    loadSettings(after = null) {
+        genericRequest('LLMPromptEnhancerGetSettings', {}, data => {
+            this.settings = data.settings;
+            this.canEdit = data.can_edit;
+            this.fillTab();
+            this.loadRange();
+            if (after) {
+                after();
             }
+        }, 0, e => {
+            console.log(`LLM Prompt Enhancer: could not load settings: ${e}`);
         });
-        getRequiredElementById('llmpe_save').addEventListener('click', () => this.save());
-        getRequiredElementById('llmpe_key_clear').addEventListener('click', () => this.clearKey());
-        getRequiredElementById('llmpe_test_run').addEventListener('click', () => this.test());
-        let tabLink = document.getElementById('maintab_llmpromptenhancer');
-        if (tabLink) {
-            tabLink.addEventListener('click', () => this.loadSettings());
+    }
+
+    /** The current provider's stored settings. */
+    current() {
+        return this.settings.providers[this.settings.provider];
+    }
+
+    /** Fills the tab from this.settings. */
+    fillTab() {
+        let s = this.settings;
+        let p = this.current();
+        let select = getRequiredElementById('llmpe_model');
+        let chosen = select.value || p.model;
+        if (![...select.options].some(o => o.value == p.model)) {
+            select.innerHTML = '';
+            let option = document.createElement('option');
+            option.value = p.model;
+            option.textContent = p.model || '(no model chosen - click List)';
+            select.appendChild(option);
+            chosen = p.model;
         }
+        select.value = chosen;
+        getRequiredElementById('llmpe_wc_examples').checked = s.wildcard_examples;
+        let setup = getRequiredElementById('llmpe_setup_button');
+        let needsSetup = !p.url || !p.model;
+        setup.textContent = needsSetup ? 'Click here first to set up your LLM' : 'Setup';
+        setup.classList.toggle('llmpe-setup-needed', needsSetup);
+        setup.style.display = this.canEdit ? '' : 'none';
+        getRequiredElementById('llmpe_readonly_note').style.display = this.canEdit ? 'none' : '';
+        for (let id of ['llmpe_model', 'llmpe_list_models', 'llmpe_wc_examples', 'llmpe_save', 'llmpe_edit_instruction']) {
+            getRequiredElementById(id).disabled = !this.canEdit;
+        }
+    }
+
+    /** Asks the server which models the current provider has and opens the dropdown. */
+    listModels() {
+        let state = getRequiredElementById('llmpe_models_state');
+        state.textContent = 'asking...';
+        genericRequest('LLMPromptEnhancerListModels', { provider: this.settings.provider }, data => {
+            let select = getRequiredElementById('llmpe_model');
+            let current = select.value;
+            select.innerHTML = '';
+            if (current && !data.models.includes(current)) {
+                let keep = document.createElement('option');
+                keep.value = current;
+                keep.textContent = `${current} (not on the server)`;
+                select.appendChild(keep);
+            }
+            for (let model of data.models) {
+                let option = document.createElement('option');
+                option.value = model;
+                let label = data.labels ? data.labels[model] : null;
+                option.textContent = label ? `${model}  —  ${label}` : model;
+                select.appendChild(option);
+            }
+            select.value = current;
+            if (!select.value && select.options.length > 0) {
+                select.selectedIndex = 0;
+            }
+            state.textContent = data.models.length == 0 ? 'the server has no models' : `${data.models.length} models - pick one, then Save`;
+            if (data.models.length > 0) {
+                this.popOpen(select);
+            }
+        }, 0, e => {
+            state.textContent = e;
+        });
+    }
+
+    /** Opens a dropdown's list: showPicker() where the browser has it, else shows it as an open list until a pick. */
+    popOpen(select) {
+        select.focus();
+        try {
+            select.showPicker();
+            return;
+        }
+        catch (e) {
+        }
+        select.size = Math.min(select.options.length, 15);
+        let close = () => {
+            select.size = 0;
+            select.removeEventListener('change', close);
+            select.removeEventListener('blur', close);
+        };
+        select.addEventListener('change', close);
+        select.addEventListener('blur', close);
+    }
+
+    /** Saves the tab's model and the wildcard examples box. */
+    saveTab() {
+        let state = getRequiredElementById('llmpe_save_state');
+        state.textContent = 'saving...';
+        genericRequest('LLMPromptEnhancerSaveSettings', {
+            provider: this.settings.provider,
+            model: getRequiredElementById('llmpe_model').value,
+            wildcard_examples: getRequiredElementById('llmpe_wc_examples').checked
+        }, data => {
+            this.settings = data.settings;
+            this.fillTab();
+            this.afterSave(state);
+        }, 0, e => {
+            state.textContent = e;
+        });
+    }
+
+    /** After a save: with LM Studio, swap the model (unload the others, load this one); then the bottom bar range. */
+    afterSave(state) {
+        let saved = 'Saved.';
+        state.textContent = saved;
+        if (this.settings.provider == 'lmstudio' && this.current().model) {
+            state.textContent = `${saved} Switching the model in LM Studio...`;
+            genericRequest('LLMPromptEnhancerSwitchModel', {}, sw => {
+                state.textContent = sw.message ? `${saved} ${sw.message}.` : saved;
+                this.loadRange();
+            }, 0, e => {
+                state.textContent = `${saved} Model switch failed: ${e}`;
+            });
+        }
+        else {
+            this.loadRange();
+        }
+    }
+
+    // ---------------------------------------------------------------- Setup popup
+
+    /** Opens the Setup popup with the saved values. */
+    openSetup() {
+        this.loadSettings(() => {
+            let s = this.settings;
+            let select = getRequiredElementById('llmpe_provider');
+            select.innerHTML = '';
+            for (let id of Object.keys(s.providers)) {
+                let option = document.createElement('option');
+                option.value = id;
+                option.textContent = s.providers[id].name;
+                select.appendChild(option);
+            }
+            select.value = s.provider;
+            this.shownProvider = s.provider;
+            this.showProvider();
+            getRequiredElementById('llmpe_max_tokens').value = s.max_tokens;
+            getRequiredElementById('llmpe_timeout').value = s.timeout_seconds;
+            getRequiredElementById('llmpe_on_error').value = s.on_error;
+            getRequiredElementById('llmpe_min_p').value = s.min_p;
+            getRequiredElementById('llmpe_temp_in_bar').checked = s.temp_in_bar;
+            getRequiredElementById('llmpe_range_by_family').checked = s.range_by_family;
+            getRequiredElementById('llmpe_temp_low').value = s.temp_low;
+            getRequiredElementById('llmpe_temp_high').value = s.temp_high;
+            getRequiredElementById('llmpe_setup_error').textContent = '';
+            $('#llmpe_setup_modal').modal('show');
+        });
+    }
+
+    /** Shows the selected provider's URL and key state. */
+    showProvider() {
+        this.clearKeyPending = false;
+        let p = this.settings.providers[this.shownProvider];
+        getRequiredElementById('llmpe_url').value = p.url;
+        getRequiredElementById('llmpe_key').value = '';
+        getRequiredElementById('llmpe_key').placeholder = p.has_key ? '(a key is stored - type to replace it)' : (this.shownProvider == 'openrouter' ? 'required for OpenRouter' : 'usually not needed');
+        getRequiredElementById('llmpe_key_state').textContent = p.has_key ? 'key stored' : '';
+    }
+
+    /** Keeps the edits of the shown provider (so switching back and forth keeps them). */
+    rememberProviderEdits() {
+        if (!this.shownProvider) {
+            return;
+        }
+        let p = this.settings.providers[this.shownProvider];
+        p.url = getRequiredElementById('llmpe_url').value.trim();
+        p.pending_key = getRequiredElementById('llmpe_key').value.trim();
+    }
+
+    /** Saves the Setup popup. */
+    saveSetup() {
+        let error = getRequiredElementById('llmpe_setup_error');
+        let key = getRequiredElementById('llmpe_key').value.trim();
+        let input = {
+            provider: this.shownProvider,
+            url: getRequiredElementById('llmpe_url').value.trim(),
+            max_tokens: parseInt(getRequiredElementById('llmpe_max_tokens').value) || 400,
+            timeout_seconds: parseInt(getRequiredElementById('llmpe_timeout').value) || 120,
+            on_error: getRequiredElementById('llmpe_on_error').value,
+            min_p: parseFloat(getRequiredElementById('llmpe_min_p').value) || 0,
+            temp_in_bar: getRequiredElementById('llmpe_temp_in_bar').checked,
+            range_by_family: getRequiredElementById('llmpe_range_by_family').checked,
+            temp_low: parseFloat(getRequiredElementById('llmpe_temp_low').value),
+            temp_high: parseFloat(getRequiredElementById('llmpe_temp_high').value)
+        };
+        if (isNaN(input.temp_low)) {
+            input.temp_low = 0.2;
+        }
+        if (isNaN(input.temp_high)) {
+            input.temp_high = 1.2;
+        }
+        if (key != '') {
+            input.api_key = key;
+        }
+        else if (this.clearKeyPending) {
+            input.clear_api_key = true;
+        }
+        error.textContent = 'saving...';
+        genericRequest('LLMPromptEnhancerSaveSettings', input, data => {
+            this.clearKeyPending = false;
+            this.settings = data.settings;
+            // a different provider has its own model list
+            getRequiredElementById('llmpe_model').innerHTML = '';
+            this.fillTab();
+            $('#llmpe_setup_modal').modal('hide');
+            this.afterSave(getRequiredElementById('llmpe_save_state'));
+        }, 0, e => {
+            error.textContent = e;
+        });
+    }
+
+    // ---------------------------------------------------------------- instruction
+
+    /** Shows the first lines of the instruction and its line count. */
+    loadInstructionPreview() {
+        genericRequest('LLMPromptEnhancerGetInstruction', {}, data => {
+            let lines = data.text.replaceAll('\r\n', '\n').split('\n');
+            while (lines.length > 0 && lines[lines.length - 1].trim() == '') {
+                lines.pop();
+            }
+            getRequiredElementById('llmpe_instruction_preview').textContent = lines.slice(0, 6).join('\n');
+            getRequiredElementById('llmpe_instruction_info').textContent = `${lines.length} lines${lines.length > 6 ? ' - Edit shows all' : ''}`;
+        }, 0, e => {
+            getRequiredElementById('llmpe_instruction_info').textContent = e;
+        });
+    }
+
+    /** Opens the instruction editor. */
+    openEditor() {
+        genericRequest('LLMPromptEnhancerGetInstruction', {}, data => {
+            getRequiredElementById('llmpe_edit_text').value = data.text.replaceAll('\r\n', '\n');
+            getRequiredElementById('llmpe_edit_path').textContent = `${data.path} - 3 spaces at a line start = 1 tab in the file`;
+            getRequiredElementById('llmpe_edit_error').textContent = '';
+            $('#llmpe_edit_modal').modal('show');
+        }, 0, e => showError(e));
+    }
+
+    /** Saves the instruction editor. */
+    saveEditor() {
+        let error = getRequiredElementById('llmpe_edit_error');
+        error.textContent = 'saving...';
+        genericRequest('LLMPromptEnhancerSaveInstruction', { text: getRequiredElementById('llmpe_edit_text').value }, () => {
+            $('#llmpe_edit_modal').modal('hide');
+            this.loadInstructionPreview();
+        }, 0, e => {
+            error.textContent = e;
+        });
+    }
+
+    /** Adds an 'Add' button under the parameter group's instruction field: appends its text to instruction.txt. */
+    addInstructionButton() {
+        let field = document.getElementById('input_llmenhanceinstruction');
+        if (!field || document.getElementById('llmpe_add_instruction')) {
+            return;
+        }
+        let box = findParentOfClass(field, 'auto-input');
+        let row = createDiv(null, 'llmpe-add-row');
+        row.innerHTML = `<button class="basic-button" id="llmpe_add_instruction" title="Append this text to the main instruction (instruction.txt)">Add</button><span class="llmpe-hint" id="llmpe_add_state"></span>`;
+        box.after(row);
+        getRequiredElementById('llmpe_add_instruction').addEventListener('click', () => {
+            let state = getRequiredElementById('llmpe_add_state');
+            if (field.value.trim() == '') {
+                state.textContent = ' nothing to add';
+                return;
+            }
+            genericRequest('LLMPromptEnhancerAddInstruction', { text: field.value }, () => {
+                state.textContent = ' added to the instruction';
+                this.loadInstructionPreview();
+            }, 0, e => {
+                state.textContent = ` ${e}`;
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------- Try it
+
+    /** The temperature in use: the parameter's value (0.7 when the parameter isn't there). */
+    currentTemp() {
+        let elem = this.tempInput();
+        let value = elem ? parseFloat(elem.value) : NaN;
+        return isNaN(value) ? 0.7 : value;
+    }
+
+    /** Runs Try it: one request per expansion, each result shown as it comes. */
+    tryIt() {
+        if (this.trying) {
+            this.stopTry = true;
+            getRequiredElementById('llmpe_try_state').textContent = 'stopping after this one...';
+            return;
+        }
+        let prompt = getRequiredElementById('llmpe_try_prompt').value;
+        let out = getRequiredElementById('llmpe_try_out');
+        let state = getRequiredElementById('llmpe_try_state');
+        if (prompt.trim() == '') {
+            state.textContent = 'Type a prompt first.';
+            return;
+        }
+        let count = Math.max(3, Math.min(20, parseInt(getRequiredElementById('llmpe_try_count').value) || 3));
+        getRequiredElementById('llmpe_try_count').value = count;
+        let seed = parseInt(getRequiredElementById('llmpe_try_seed').value);
+        if (isNaN(seed)) {
+            seed = -1;
+        }
+        let instrElem = document.getElementById('input_llmenhanceinstruction');
+        let toggle = this.groupToggle();
+        let instruction = instrElem && toggle && toggle.checked ? instrElem.value : '';
+        let temperature = this.currentTemp();
+        out.innerHTML = '';
+        this.trying = true;
+        this.stopTry = false;
+        let button = getRequiredElementById('llmpe_try_run');
+        button.textContent = 'Stop';
+        let done = 0;
+        let finish = (text) => {
+            this.trying = false;
+            button.textContent = 'Enhance';
+            state.textContent = text;
+        };
+        let next = () => {
+            if (done >= count || this.stopTry) {
+                finish(`${done} of ${count} done (temperature ${temperature})`);
+                return;
+            }
+            state.textContent = `expansion ${done + 1} of ${count} (temperature ${temperature})...`;
+            let started = Date.now();
+            genericRequest('LLMPromptEnhancerTry', { prompt: prompt, count: 1, wildcard_seed: seed, temperature: temperature, instruction: instruction }, data => {
+                let r = data.results[0];
+                let block = createDiv(null, 'llmpe-try-result');
+                let html = `<div class="llmpe-try-head">#${done + 1} &middot; wildcard seed ${r.seed} &middot; ${((Date.now() - started) / 1000).toFixed(1)} s</div>`;
+                html += `<div><b>Interpreted Prompt</b>: ${escapeHtml(r.interpreted || '')}</div>`;
+                if (r.error) {
+                    html += `<div class="llmpe-try-error">${escapeHtml(r.error)}</div>`;
+                }
+                else {
+                    html += `<div><b>Enhanced Prompt</b>: ${escapeHtml(r.enhanced || '')}</div>`;
+                    if (r.note) {
+                        html += `<div class="llmpe-hint">${escapeHtml(r.note)}</div>`;
+                    }
+                }
+                block.innerHTML = html;
+                out.appendChild(block);
+                done++;
+                if (r.error) {
+                    finish(`stopped: ${r.error}`);
+                    return;
+                }
+                next();
+            }, 0, e => {
+                finish(e);
+            });
+        };
+        next();
+    }
+
+    // ---------------------------------------------------------------- bottom bar
+
+    /** Adds 'LLM: [0.9]' after the model dropdown in the bottom bar. */
+    addBarDropdown() {
+        if (document.getElementById('llmpe_bar_temp')) {
+            return;
+        }
+        let model = document.getElementById('current_model');
+        if (!model) {
+            return;
+        }
+        let span = document.createElement('span');
+        span.className = 'bottom-info-bar-component';
+        span.id = 'llmpe_bar_wrapper';
+        span.style.display = 'none';
+        span.innerHTML = `<b>LLM</b>: <select class="auto-dropdown current_model_view" id="llmpe_bar_temp" title="LLM Prompt Enhancer temperature - Off switches the enhancer off"></select>`;
+        model.parentElement.after(span);
+        getRequiredElementById('llmpe_bar_temp').addEventListener('change', () => this.barChanged());
+    }
+
+    /** Asks the server for the temperature range (model family or Setup), then redraws the dropdown. */
+    loadRange() {
+        genericRequest('LLMPromptEnhancerTempRange', {}, data => {
+            this.range = data;
+            this.updateBar();
+        }, 0, e => {
+            this.updateBar();
+        });
+    }
+
+    /** Redraws the bottom bar dropdown from the parameter group's state. */
+    updateBar() {
+        let wrapper = document.getElementById('llmpe_bar_wrapper');
+        let select = document.getElementById('llmpe_bar_temp');
+        if (!wrapper || !select || !this.settings) {
+            return;
+        }
+        let toggle = this.groupToggle();
+        let tempElem = this.tempInput();
+        if (!this.settings.temp_in_bar || !toggle || !tempElem) {
+            wrapper.style.display = 'none';
+            return;
+        }
+        wrapper.style.display = '';
+        let values = [];
+        let low = Math.round(this.range.low * 10), high = Math.round(this.range.high * 10);
+        for (let v = low; v <= high; v++) {
+            values.push((v / 10).toFixed(1));
+        }
+        let current = parseFloat(tempElem.value);
+        let currentText = isNaN(current) ? null : `${Math.round(current * 100) / 100}`;
+        if (currentText != null && !values.some(v => parseFloat(v) == current)) {
+            values.push(currentText);
+            values.sort((a, b) => parseFloat(a) - parseFloat(b));
+        }
+        let html = `<option value="off">Off</option>`;
+        for (let v of values) {
+            html += `<option value="${v}">${v}</option>`;
+        }
+        select.innerHTML = html;
+        select.title = `LLM Prompt Enhancer temperature${this.range.family ? ` (range for ${this.range.family} models)` : ''} - Off switches the enhancer off`;
+        if (!toggle.checked || currentText == null) {
+            select.value = 'off';
+        }
+        else {
+            select.value = values.find(v => parseFloat(v) == current);
+        }
+        autoSelectWidth(select);
+    }
+
+    /** The bottom bar dropdown changed: Off switches the group off, a value switches it on with that temperature. */
+    barChanged() {
+        let select = getRequiredElementById('llmpe_bar_temp');
+        let toggle = this.groupToggle();
+        let tempElem = this.tempInput();
+        if (!toggle || !tempElem) {
+            return;
+        }
+        let on = select.value != 'off';
+        if (on) {
+            tempElem.value = select.value;
+            triggerChangeFor(tempElem);
+        }
+        if (toggle.checked != on) {
+            toggle.checked = on;
+            doToggleGroup('input_group_content_llmpromptenhancer');
+            triggerChangeFor(toggle);
+        }
+        autoSelectWidth(select);
+    }
+
+    /** After the parameters are built: the Add button, and keep the bottom bar in step with the group. */
+    afterParamsBuilt() {
+        this.addInstructionButton();
+        let toggle = this.groupToggle();
+        let tempElem = this.tempInput();
+        let slider = document.getElementById('input_llmenhancecreativity_rangeslider');
+        for (let elem of [toggle, tempElem, slider]) {
+            if (elem && !elem.dataset.llmpeHooked) {
+                elem.dataset.llmpeHooked = 'yes';
+                elem.addEventListener('change', () => setTimeout(() => this.updateBar(), 0));
+            }
+        }
+        this.updateBar();
     }
 }
 
+/** Image info: 'Original Prompt' / 'Interpreted Prompt' (after wildcards, what the model got) / 'Enhanced Prompt' (what the model made of it).
+ * Display only - wraps Swarm's formatter; renders without the enhancer look as before. */
+function llmpeWrapMetadataFormatter() {
+    if (typeof getFormattedMetadataEntries != 'function' || getFormattedMetadataEntries.llmpeWrapped) {
+        return;
+    }
+    let original = getFormattedMetadataEntries;
+    let wrapped = function (metadata) {
+        let result = original(metadata);
+        try {
+            if (!metadata || !result || !result.entries) {
+                return result;
+            }
+            let data = JSON.parse(interpretMetadata(metadata));
+            let extra = data.sui_extra_data || {};
+            let enhanced = (data.sui_image_params || {}).prompt;
+            let before = extra.llm_prompt_before_enhance;
+            let once = extra.llm_enhanced_prompt;
+            if (!before && !once) {
+                return result;
+            }
+            let entries = result.entries;
+            let promptKeys = ['Original Prompt', 'Interpreted Prompt', 'prompt'];
+            let interpretedIndex = entries.findIndex(e => e.key == 'Interpreted Prompt');
+            if (interpretedIndex < 0) {
+                return result;
+            }
+            let enhancedEntry = entries[interpretedIndex];
+            if (enhancedEntry.compareValue != enhanced) {
+                return result;
+            }
+            enhancedEntry.key = 'Enhanced Prompt';
+            // the extra-data line that repeats a prompt goes (the prompt lines show it)
+            let duplicate = entries.findIndex(e => !promptKeys.includes(e.key) && e.key != 'Enhanced Prompt' && e.compareValue === (before || once));
+            let moved = null;
+            if (duplicate >= 0) {
+                moved = entries.splice(duplicate, 1)[0];
+            }
+            let originalEntry = entries.find(e => e.key == 'Original Prompt');
+            if (before && moved && (!originalEntry || originalEntry.compareValue != before)) {
+                moved.key = 'Interpreted Prompt';
+                moved.id = 'Interpreted Prompt';
+                moved.keyTitle = 'The prompt after the wildcards were filled in - what the LLM got.';
+                moved.breakAfter = true;
+                interpretedIndex = entries.indexOf(enhancedEntry);
+                let onTop = getUserSetting('ui.interpretedpromptontop', false);
+                entries.splice(onTop ? interpretedIndex + 1 : interpretedIndex, 0, moved);
+            }
+        }
+        catch (e) {
+            console.log(`LLM Prompt Enhancer: image info: ${e}`);
+        }
+        return result;
+    };
+    wrapped.llmpeWrapped = true;
+    getFormattedMetadataEntries = wrapped;
+}
+
 let llmPromptEnhancer = new LLMPromptEnhancerUI();
-llmPromptEnhancer.addButton();
-llmPromptEnhancer.initSettingsTab();
-sessionReadyCallbacks.push(() => llmPromptEnhancer.loadSettings());
+llmPromptEnhancer.injectTab();
+llmPromptEnhancer.addBarDropdown();
+llmpeWrapMetadataFormatter();
+postParamBuildSteps.push(() => llmPromptEnhancer.afterParamsBuilt());
+sessionReadyCallbacks.push(() => {
+    llmPromptEnhancer.loadSettings();
+    llmPromptEnhancer.loadInstructionPreview();
+});

@@ -230,6 +230,43 @@ public static class LLMClient
         return labels;
     }
 
+    /// <summary>The model's architecture as LM Studio reports it (/api/v0/models 'arch', eg 'mistral3', 'gemma3'); null when unknown.</summary>
+    public static async Task<string> ModelArch(ProviderSettings ps)
+    {
+        if (string.IsNullOrWhiteSpace(ps.Model))
+        {
+            return null;
+        }
+        JObject list = await NativeRequest(ps, HttpMethod.Get, "api/v0/models", null, 3);
+        if (list?["data"] is not JArray data)
+        {
+            return null;
+        }
+        JToken m = data.FirstOrDefault(x => string.Equals(x["id"]?.ToString(), ps.Model, StringComparison.OrdinalIgnoreCase));
+        return m?["arch"]?.ToString();
+    }
+
+    /// <summary>Temperature range for the bottom bar: by model family (arch, else the model name) when that option is on - Mistral 0.2-1.0, Gemma 0.5-1.5 -
+    /// otherwise, and for other families, the Setup range.</summary>
+    public static async Task<(double Low, double High, string Family)> TempRange(EnhancerSettings settings)
+    {
+        if (settings.RangeByFamily)
+        {
+            ProviderSettings ps = settings.Current;
+            string arch = await ModelArch(ps);
+            string probe = (string.IsNullOrWhiteSpace(arch) ? ps.Model : arch).ToLowerInvariant();
+            if (probe.Contains("mistral") || probe.Contains("magistral") || probe.Contains("ministral"))
+            {
+                return (0.2, 1.0, "Mistral");
+            }
+            if (probe.Contains("gemma"))
+            {
+                return (0.5, 1.5, "Gemma");
+            }
+        }
+        return (settings.TempLow, settings.TempHigh, null);
+    }
+
     /// <summary>Sends one chat request and returns the cleaned answer text.</summary>
     public static Task<string> Complete(EnhancerSettings settings, string system, string user, double temperature, CancellationToken cancel)
     {
@@ -258,6 +295,10 @@ public static class LLMClient
             ["max_tokens"] = settings.MaxTokens,
             ["stream"] = false
         };
+        if (settings.MinP > 0)
+        {
+            payload["min_p"] = settings.MinP;
+        }
         using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         cts.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutSeconds));
         using HttpRequestMessage request = MakeRequest(HttpMethod.Post, ps, "chat/completions");
