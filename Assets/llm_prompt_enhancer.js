@@ -88,51 +88,39 @@ class LLMPromptEnhancerUI {
         this.help('llmpe_try_seed', 'Wildcard seed', '-1 (the dice): a fresh wildcard fill for every expansion.<br>A number: that one fill for all expansions - the same interpreted prompt and the same instruction picks, so you see only what the model varies. The recycle button takes the wildcard seed of the image shown.');
         let seedBox = makeNumberInput(null, 'llmpe_try_seed', 'llmpe_try_seed', 'Wildcard seed', '', -1, -1, 2147483647, 1, 'seed', false, true);
         return `<div class="llmpe-tab">
-            <div class="llmpe-row">
+            <div class="llmpe-col">
+            <div class="llmpe-line">
                 <button class="basic-button" id="llmpe_setup_button">Setup</button>
                 <span id="llmpe_readonly_note" class="llmpe-hint" style="display:none">Only an admin can change these settings.</span>
-            </div>
-            <div class="llmpe-row">
                 <label for="llmpe_model">Model ${this.help('llmpe_model', 'Model', 'The language model that rewrites your prompts. List asks the server which models it has and opens the list. Takes effect when you click Save (with LM Studio, Save also unloads the other models and loads this one).')}</label>
                 <select id="llmpe_model" class="auto-dropdown"></select>
                 <button class="basic-button" id="llmpe_list_models">List</button>
-                <span id="llmpe_models_state" class="llmpe-hint"></span>
-            </div>
-            <div class="llmpe-row">
-                <label for="llmpe_wc_examples">Wildcard examples ${this.help('llmpe_wc_examples', 'Wildcard examples', 'Only matters in the \'Once per Generate\' mode, where the model sees wildcards instead of their picks: it then gets a few lines of each wildcard file, so it knows what a placeholder stands for.')}</label>
-                <input type="checkbox" id="llmpe_wc_examples">
-            </div>
-            <div class="llmpe-row">
-                <label></label>
+                <span class="llmpe-pair"><input type="checkbox" id="llmpe_wc_examples"> <label for="llmpe_wc_examples">Wildcard examples ${this.help('llmpe_wc_examples', 'Wildcard examples', 'Only matters in the \'Once per Generate\' mode, where the model sees wildcards instead of their picks: it then gets a few lines of each wildcard file, so it knows what a placeholder stands for.')}</label></span>
                 <button class="basic-button" id="llmpe_save">Save</button>
+            </div>
+            <div class="llmpe-line">
+                <span id="llmpe_models_state" class="llmpe-hint"></span>
                 <span id="llmpe_save_state" class="llmpe-hint"></span>
             </div>
-            <div class="llmpe-row llmpe-row-top">
+            <div class="llmpe-line">
                 <label>Instruction ${this.help('llmpe_instruction', 'Instruction', 'What the model is told to do with each prompt (its system message). Stored in instruction.txt in Swarm\'s Data folder - a plain text file you can also edit in Notepad++: a tab there is 3 spaces in the Edit popup. Lines starting with # are normal text and are sent to the model.<br>Swarm wildcards work in it, eg <code>Use these colours only for her clothes; you don\'t have to use all of them: &lt;wildcard:Data/Colour&gt;, &lt;wildcard:Data/Colour&gt;</code> - filled in for every image with the image\'s wildcard seed, so the model gets real dice rolls (a model asked to pick a colour always picks the same few).<br>Saving takes effect from the next image on.')}</label>
-                <div class="llmpe-instruction-box">
-                    <div id="llmpe_instruction_preview" class="llmpe-preview"></div>
-                    <div id="llmpe_instruction_info" class="llmpe-hint"></div>
-                </div>
                 <button class="basic-button" id="llmpe_edit_instruction">Edit</button>
+                <span id="llmpe_instruction_info" class="llmpe-hint"></span>
             </div>
-            <h4>Try it</h4>
-            <div class="llmpe-row llmpe-row-top">
-                <label for="llmpe_try_prompt">Prompt ${this.help('llmpe_try_prompt', 'Try it', 'Runs your prompt through the whole thing like a generation would - wildcards filled in (in the prompt and in the instruction), then the model - as many times as Expansions says, with the saved model and settings and the temperature from the bottom bar / parameter group. Each result shows its wildcard seed, the prompt after the wildcards (Interpreted) and what the model made of it (Enhanced).')}</label>
-                <textarea id="llmpe_try_prompt" class="auto-text-block" rows="3" placeholder="a cat in a &lt;wildcard:hats&gt; on a rooftop"></textarea>
+            <div id="llmpe_instruction_preview" class="llmpe-preview"></div>
             </div>
-            <div class="llmpe-row">
+            <div class="llmpe-col">
+            <div class="llmpe-line">
+                <b class="llmpe-title">Try it</b> ${this.help('llmpe_try_prompt', 'Try it', 'Runs your prompt through the whole thing like a generation would - wildcards filled in (in the prompt and in the instruction), then the model - as many times as Expansions says, with the saved model and settings and the temperature from the bottom bar / parameter group. Each result shows its wildcard seed, the prompt after the wildcards (Interpreted) and what the model made of it (Enhanced).')}
                 <label for="llmpe_try_count">Expansions ${this.help('llmpe_try_count', 'Expansions', 'How many times the prompt is enhanced. At least 3: one answer says nothing about what the model does with a prompt.')}</label>
                 <input type="number" id="llmpe_try_count" class="auto-text llmpe-num" min="3" max="20" step="1" value="3">
-            </div>
-            <div class="llmpe-row llmpe-seed-row">
                 ${seedBox}
-            </div>
-            <div class="llmpe-row">
-                <label></label>
                 <button class="basic-button" id="llmpe_try_run">Enhance</button>
                 <span id="llmpe_try_state" class="llmpe-hint"></span>
             </div>
+            <textarea id="llmpe_try_prompt" class="auto-text-block llmpe-try-prompt" rows="2" placeholder="Prompt to try, eg: a cat in a &lt;wildcard:hats&gt; on a rooftop"></textarea>
             <div id="llmpe_try_out" class="llmpe-try-out"></div>
+            </div>
         </div>`;
     }
 
@@ -200,9 +188,9 @@ class LLMPromptEnhancerUI {
 
     /** Markup of the instruction editor popup. */
     editModalHtml() {
-        return `<div class="modal" tabindex="-1" role="dialog" id="llmpe_edit_modal"><div class="modal-dialog modal-xl" role="document"><div class="modal-content">
-            <div class="modal-header"><h5 class="modal-title">Edit LLM Instruction</h5></div>
-            <div class="modal-body">
+        return `<div class="modal" tabindex="-1" role="dialog" id="llmpe_edit_modal"><div class="modal-dialog llmpe-edit-dialog" role="document"><div class="modal-content llmpe-edit-content">
+            <div class="modal-header llmpe-drag"><h5 class="modal-title">Edit LLM Instruction</h5></div>
+            <div class="modal-body llmpe-edit-body">
                 <div class="llmpe-hint" id="llmpe_edit_path"></div>
                 <textarea id="llmpe_edit_text" class="auto-text auto-text-block llmpe-edit-text" rows="25" spellcheck="false"></textarea>
             </div>
@@ -261,6 +249,8 @@ class LLMPromptEnhancerUI {
         getRequiredElementById('llmpe_setup_cancel').addEventListener('click', () => $('#llmpe_setup_modal').modal('hide'));
         getRequiredElementById('llmpe_edit_save').addEventListener('click', () => this.saveEditor());
         getRequiredElementById('llmpe_edit_cancel').addEventListener('click', () => $('#llmpe_edit_modal').modal('hide'));
+        this.hookEditorBox();
+        this.hookPreviewBox();
     }
 
     /** Loads the settings, then fills the tab and the bottom bar. */
@@ -499,8 +489,8 @@ class LLMPromptEnhancerUI {
             while (lines.length > 0 && lines[lines.length - 1].trim() == '') {
                 lines.pop();
             }
-            getRequiredElementById('llmpe_instruction_preview').textContent = lines.slice(0, 6).join('\n');
-            getRequiredElementById('llmpe_instruction_info').textContent = `${lines.length} lines${lines.length > 6 ? ' - Edit shows all' : ''}`;
+            getRequiredElementById('llmpe_instruction_preview').textContent = lines.join('\n');
+            getRequiredElementById('llmpe_instruction_info').textContent = `${lines.length} lines`;
         }, 0, e => {
             getRequiredElementById('llmpe_instruction_info').textContent = e;
         });
@@ -512,8 +502,99 @@ class LLMPromptEnhancerUI {
             getRequiredElementById('llmpe_edit_text').value = data.text.replaceAll('\r\n', '\n');
             getRequiredElementById('llmpe_edit_path').textContent = `${data.path} - 3 spaces at a line start = 1 tab in the file`;
             getRequiredElementById('llmpe_edit_error').textContent = '';
+            this.placeEditor();
             $('#llmpe_edit_modal').modal('show');
         }, 0, e => showError(e));
+    }
+
+    /** Reads a remembered size/position (this browser only). */
+    static recall(key) {
+        try {
+            return JSON.parse(localStorage.getItem(key));
+        }
+        catch (e) {
+            return null;
+        }
+    }
+
+    /** Remembers a size/position (this browser only). */
+    static remember(key, value) {
+        try {
+            localStorage.setItem(key, JSON.stringify(value));
+        }
+        catch (e) {
+        }
+    }
+
+    /** Puts the editor where and how big it was last time (first time: 90% of the window, centred), kept inside the window. */
+    placeEditor() {
+        let dialog = document.querySelector('#llmpe_edit_modal .modal-dialog');
+        let content = dialog.querySelector('.modal-content');
+        let box = LLMPromptEnhancerUI.recall('llmpe_edit_box') || {};
+        let width = Math.min(box.width || window.innerWidth * 0.9, window.innerWidth - 20);
+        let height = Math.min(box.height || window.innerHeight * 0.85, window.innerHeight - 20);
+        let left = box.left ?? (window.innerWidth - width) / 2;
+        let top = box.top ?? (window.innerHeight - height) / 2;
+        left = Math.max(0, Math.min(left, window.innerWidth - 100));
+        top = Math.max(0, Math.min(top, window.innerHeight - 50));
+        content.style.width = `${Math.max(300, width)}px`;
+        content.style.height = `${Math.max(200, height)}px`;
+        dialog.style.left = `${left}px`;
+        dialog.style.top = `${top}px`;
+    }
+
+    /** Makes the editor popup movable by its title bar and resizable from its corner; size and position are remembered. */
+    hookEditorBox() {
+        let modal = getRequiredElementById('llmpe_edit_modal');
+        let dialog = modal.querySelector('.modal-dialog');
+        let content = dialog.querySelector('.modal-content');
+        let header = dialog.querySelector('.modal-header');
+        let save = () => {
+            if (modal.style.display == 'none' || content.offsetWidth == 0) {
+                return;
+            }
+            LLMPromptEnhancerUI.remember('llmpe_edit_box', { left: dialog.offsetLeft, top: dialog.offsetTop, width: content.offsetWidth, height: content.offsetHeight });
+        };
+        header.addEventListener('mousedown', e => {
+            if (e.button != 0) {
+                return;
+            }
+            let startX = e.clientX, startY = e.clientY, startLeft = dialog.offsetLeft, startTop = dialog.offsetTop;
+            let move = ev => {
+                dialog.style.left = `${Math.max(0, Math.min(startLeft + ev.clientX - startX, window.innerWidth - 100))}px`;
+                dialog.style.top = `${Math.max(0, Math.min(startTop + ev.clientY - startY, window.innerHeight - 50))}px`;
+            };
+            let up = () => {
+                document.removeEventListener('mousemove', move);
+                document.removeEventListener('mouseup', up);
+                save();
+            };
+            document.addEventListener('mousemove', move);
+            document.addEventListener('mouseup', up);
+            e.preventDefault();
+        });
+        let timer = null;
+        new ResizeObserver(() => {
+            clearTimeout(timer);
+            timer = setTimeout(save, 300);
+        }).observe(content);
+    }
+
+    /** The instruction box keeps the height it was dragged to (this browser only). */
+    hookPreviewBox() {
+        let preview = getRequiredElementById('llmpe_instruction_preview');
+        let saved = LLMPromptEnhancerUI.recall('llmpe_preview_height');
+        if (saved) {
+            preview.style.height = `${saved}px`;
+        }
+        let timer = null;
+        new ResizeObserver(() => {
+            if (preview.offsetHeight == 0) {
+                return;
+            }
+            clearTimeout(timer);
+            timer = setTimeout(() => LLMPromptEnhancerUI.remember('llmpe_preview_height', preview.offsetHeight), 300);
+        }).observe(preview);
     }
 
     /** Saves the instruction editor. */

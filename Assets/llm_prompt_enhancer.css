@@ -1,36 +1,44 @@
+/* Bottom tab: two columns side by side across the whole width (settings + instruction | Try it), stacked when narrow. */
 .llmpe-tab {
-    padding: 0.5rem 1rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.5rem 2rem;
+    padding: 0.4rem 1rem;
     overflow-y: auto;
     height: 100%;
-    max-width: 70rem;
+    box-sizing: border-box;
 }
-.llmpe-row {
+.llmpe-col {
+    flex: 1 1 36rem;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+.llmpe-line {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.6rem;
+    gap: 0.4rem 0.6rem;
 }
-.llmpe-row-top {
-    align-items: flex-start;
+.llmpe-line > select.auto-dropdown {
+    flex: 1 1 16rem;
+    min-width: 12rem;
 }
-.llmpe-row > label {
-    flex: 0 0 12rem;
-    max-width: 100%;
+.llmpe-line > .auto-input {
+    flex: 0 0 auto;
+    width: auto;
+    margin: 0;
 }
-.llmpe-row > input.auto-text, .llmpe-row > select.auto-dropdown {
-    flex: 1 1 18rem;
-    max-width: 34rem;
+.llmpe-pair {
+    white-space: nowrap;
 }
-.llmpe-row > input.llmpe-num {
-    flex: 0 0 6rem;
+.llmpe-title {
+    font-size: 1.1em;
 }
-.llmpe-row > textarea {
-    flex: 1 1 25rem;
-    max-width: 50rem;
-}
-.llmpe-seed-row > .auto-input {
-    flex: 0 1 30rem;
+.llmpe-num {
+    width: 5rem;
 }
 .llmpe-hint {
     opacity: 0.75;
@@ -41,32 +49,23 @@
     color: #fff !important;
     font-weight: bold;
 }
-.llmpe-instruction-box {
-    flex: 1 1 25rem;
-    max-width: 50rem;
-}
+/* The whole instruction, scrollable; the corner handle changes its height (remembered). */
 .llmpe-preview {
     white-space: pre-wrap;
     tab-size: 3;
     word-break: break-word;
     font-size: 0.9em;
-    max-height: 9em;
-    overflow: hidden;
+    height: 9em;
+    min-height: 3em;
+    overflow: auto;
+    resize: vertical;
     border: 1px solid var(--light-border, #555);
     border-radius: 0.3rem;
     padding: 0.3rem 0.5rem;
 }
-.llmpe-edit-text {
+.llmpe-try-prompt {
     width: 100%;
-    tab-size: 3;
-    white-space: pre-wrap;
     resize: vertical;
-}
-.llmpe-modal-body .llmpe-row > label {
-    flex: 0 0 13rem;
-}
-.llmpe-try-out {
-    max-width: 70rem;
 }
 .llmpe-try-result {
     border-top: 1px solid var(--light-border, #555);
@@ -83,4 +82,56 @@
 }
 .llmpe-add-row {
     margin: 0 0 0.5rem 0;
+}
+/* Setup popup */
+.llmpe-modal-body .llmpe-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.6rem;
+}
+.llmpe-modal-body .llmpe-row > label {
+    flex: 0 0 13rem;
+    max-width: 100%;
+}
+.llmpe-modal-body .llmpe-row > input.auto-text, .llmpe-modal-body .llmpe-row > select.auto-dropdown {
+    flex: 1 1 14rem;
+}
+.llmpe-modal-body .llmpe-row > input.llmpe-num {
+    flex: 0 0 6rem;
+}
+/* Instruction editor: moved by its title bar, resized from its corner (both remembered). */
+.llmpe-edit-dialog {
+    position: fixed;
+    margin: 0;
+    max-width: none;
+    width: auto;
+}
+.llmpe-edit-content {
+    resize: both;
+    overflow: hidden;
+    min-width: 300px;
+    min-height: 200px;
+    max-width: 100vw;
+    max-height: 100vh;
+}
+.llmpe-drag {
+    cursor: move;
+    user-select: none;
+}
+.llmpe-edit-body {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    gap: 0.3rem;
+}
+.llmpe-edit-text {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    tab-size: 3;
+    white-space: pre-wrap;
+    resize: none;
 }
