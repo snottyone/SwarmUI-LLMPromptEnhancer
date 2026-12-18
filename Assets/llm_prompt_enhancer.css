@@ -81,6 +81,16 @@
     white-space: pre-wrap;
     word-break: break-word;
 }
+/* Try it: your prompt and the LLM's answer each under their own label, a gap between them, a bar beside the LLM's */
+.llmpe-try-part {
+    margin-top: 0.6rem;
+}
+.llmpe-try-text {
+    padding-left: 0.6rem;
+}
+.llmpe-try-llm {
+    border-left: 3px solid var(--light-border, #555);
+}
 .llmpe-try-head {
     opacity: 0.75;
     font-size: 0.9em;

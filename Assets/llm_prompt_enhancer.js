@@ -742,12 +742,12 @@ class LLMPromptEnhancerUI {
                 let block = createDiv(null, 'llmpe-try-result');
                 let kindText = r.kind ? ` &middot; ${escapeHtml(r.kind)}${r.h3 ? ` (${escapeHtml(r.h3)})` : ''}` : '';
                 let html = `<div class="llmpe-try-head">#${done + 1} &middot; wildcard seed ${r.seed}${kindText} &middot; ${((Date.now() - started) / 1000).toFixed(1)} s</div>`;
-                html += `<div><b>Interpreted Prompt</b>: ${escapeHtmlNoBr(r.interpreted || '')}</div>`;
+                html += `<div class="llmpe-try-part"><b>Interpreted Prompt</b> (yours)</div><div class="llmpe-try-text">${escapeHtmlNoBr(r.interpreted || '')}</div>`;
                 if (r.error) {
                     html += `<div class="llmpe-try-error">${escapeHtmlNoBr(r.error)}</div>`;
                 }
                 else {
-                    html += `<div><b>Enhanced Prompt</b>: ${escapeHtmlNoBr(r.enhanced || '')}</div>`;
+                    html += `<div class="llmpe-try-part"><b>Enhanced Prompt</b> (the LLM's)</div><div class="llmpe-try-text llmpe-try-llm">${escapeHtmlNoBr(r.enhanced || '')}</div>`;
                     if (r.note) {
                         html += `<div class="llmpe-hint">${escapeHtmlNoBr(r.note)}</div>`;
                     }
