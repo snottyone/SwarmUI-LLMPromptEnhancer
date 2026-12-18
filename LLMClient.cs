@@ -417,7 +417,9 @@ public static class LLMClient
                     lines.Add(trimmed);
                 }
             }
-            return string.Join("\n", lines).Trim();
+            string joined = string.Join("\n", lines).Trim();
+            // H3's layout has each part's text on the same line as its name ("overall_soundscape: ..."); models sometimes put it on the next line.
+            return Regex.Replace(joined, @"^(integrated_multimodal_description|overall_soundscape|non_diegetic_music)[ \t]*:[ \t]*\n+[ \t]*", "$1: ", RegexOptions.Multiline | RegexOptions.IgnoreCase);
         }
         // Prompts are one paragraph; models sometimes add blank lines.
         text = Regex.Replace(text, @"\s*\n\s*\n\s*", " ");
