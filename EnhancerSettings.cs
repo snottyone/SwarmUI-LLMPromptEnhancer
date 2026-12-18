@@ -234,6 +234,7 @@ public class EnhancerSettings
         - Spoken words go inside <d>[English] ... </d> - only the words, everything else (who, how) outside the tag.
         - Words the user gives for a person to say are kept exactly, letter for letter, punctuation too.
         - Someone speaking off-screen: "says in an off-screen voiceover".
+        - If the user gives no words to say, nobody speaks: write that no one says any words, and list only the non-speech sounds.
 
         # overall_soundscape
         1 to 4 sentences, one paragraph: every sound that is not speech - moaning, breathing, panting, gasps, cries, skin on skin, wet sounds, bed or floor sounds, the room. Say how the sounds change over time (moans growing louder ...). Not "silence" unless the user asks for a silent video.
