@@ -222,6 +222,7 @@ public class EnhancerSettings
         # integrated_multimodal_description
         - Start with the style of the picture in one word (Live-action, Cinematic, 2D-animated, 3D CG ...), then [Shot 1].
         - Describe the picture first: the people (body, hair, clothes or nakedness), where they are, their positions, the room or place, floor, walls, light. Take all of it from the picture. Never invent or change the setting, materials or colours - what the picture shows is what the video shows.
+        - Keep the light exactly as in the picture; if it is dark, say that it stays dark and no light comes on.
         - Then the action from the user's prompt, in time order: how it starts, how it develops, how it ends. Fill the whole {seconds} seconds.
         - People stay the same from start to end: same face, hair, clothes, place.
         - Camera, only if the user asks for camera work or it clearly helps: written into the sentence, using Static Shot, Push In / Pull Out, Zoom In / Zoom Out, Pan Left / Pan Right, Tilt Up / Tilt Down, Tracking Shot, Arc Shot, POV; add "with small amplitude" / "with large amplitude" and "at slow speed" / "at fast speed" only when it matters.
