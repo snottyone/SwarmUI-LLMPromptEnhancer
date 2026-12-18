@@ -35,7 +35,8 @@ public class ProtectedPrompt
     /// <summary>Takes a prompt apart.</summary>
     /// <param name="prompt">The prompt as typed (or as filled in by SwarmUI).</param>
     /// <param name="wildcardExamples">Whether to show the model a few values of each wildcard file.</param>
-    public static ProtectedPrompt Protect(string prompt, bool wildcardExamples)
+    /// <param name="keepSpeech">H3: each spoken line '&lt;d&gt;...&lt;/d&gt;' becomes one placeholder, so its words come back letter for letter.</param>
+    public static ProtectedPrompt Protect(string prompt, bool wildcardExamples, bool keepSpeech = false)
     {
         ProtectedPrompt result = new();
         StringBuilder text = new();
@@ -44,6 +45,17 @@ public class ProtectedPrompt
         while (i < prompt.Length)
         {
             char c = prompt[i];
+            if (c == '<' && keepSpeech && string.Compare(prompt, i, "<d>", 0, 3, StringComparison.OrdinalIgnoreCase) == 0)
+            {
+                int close = prompt.IndexOf("</d>", i + 3, StringComparison.OrdinalIgnoreCase);
+                if (close > i)
+                {
+                    string spoken = prompt[i..(close + 4)];
+                    text.Append(result.Add(spoken, $"spoken words, exactly as the person says them: {spoken}"));
+                    i = close + 4;
+                    continue;
+                }
+            }
             if (c == '<')
             {
                 int end = FindClose(prompt, i, '<', '>');

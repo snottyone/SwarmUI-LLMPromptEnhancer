@@ -46,6 +46,23 @@ The URL is resolved **on the machine running SwarmUI**, not in your browser. If 
 - **✨ button** under the **+** next to the prompt box: rewrites the prompt in the box so you can read and edit it before generating. Like *Once per Generate*, it can't know the wildcard picks and leaves those parts alone. **Shift+click** puts the previous prompt back.
 - The image metadata keeps your original prompt (`original_prompt`) next to the enhanced one.
 
+## Two instructions: pictures and MiniMax H3 videos
+
+The model's instruction lives in plain text files in SwarmUI's `Data/LLMPromptEnhancer` folder:
+- `instruction_flux2klein.txt` for pictures (an `instruction.txt` from older versions is renamed to this on first use)
+- `instruction_minimax_h3.txt` for MiniMax H3 videos, written after MiniMax's own H3 prompt guide
+
+A generation picks the instruction itself: the H3 one when the video model (or the main model) is MiniMax H3, the picture one otherwise. The tab's dropdown follows the models the same way; switch it to look at or edit the other instruction.
+
+With H3:
+- the start picture (Init Image) is sent to the model with the prompt, shrunk to 1024 px on its long side, so the model can describe what is really in it. The model must be able to read pictures; with LM Studio, one without vision is refused with an error.
+- `{seconds}` in the instruction becomes the video length (Video Frames rounded up to H3's frame grid, at Video FPS).
+- spoken lines `<d>...</d>` in your prompt come back letter for letter.
+- the answer keeps its line layout and may be up to 1200 tokens long (or the Setup length, if higher); a cut-off answer stops with an error.
+- without a start picture, the model is told to leave out the first-frame line.
+
+Try it sends the page's parameters along, so it uses the same instruction and start picture a generation would.
+
 ## How wildcards and syntax are kept
 
 Before the prompt goes to the model, every piece of syntax is replaced by a placeholder like `[[T1]]`. This covers:

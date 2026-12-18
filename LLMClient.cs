@@ -267,32 +267,68 @@ public static class LLMClient
         return (settings.TempLow, settings.TempHigh, null);
     }
 
+    /// <summary>Extras of one request: a picture for the model to look at, whether the answer's blank lines are part of it, a lower bound for the answer length.</summary>
+    /// <param name="ImageDataUrl">'data:image/jpeg;base64,...' sent with the first user turn, or null.</param>
+    /// <param name="KeepLayout">Keep the answer's line breaks and blank lines (H3's three parts); otherwise the answer becomes one paragraph.</param>
+    /// <param name="MinTokens">The answer may be at least this long, whatever 'Max answer length' says (0 = no bound).</param>
+    public record RequestExtras(string ImageDataUrl = null, bool KeepLayout = false, int MinTokens = 0);
+
     /// <summary>Sends one chat request and returns the cleaned answer text.</summary>
-    public static Task<string> Complete(EnhancerSettings settings, string system, string user, double temperature, CancellationToken cancel)
+    public static Task<string> Complete(EnhancerSettings settings, string system, string user, double temperature, CancellationToken cancel, RequestExtras extras = null)
     {
-        return Complete(settings, system, [user], temperature, cancel);
+        return Complete(settings, system, [user], temperature, cancel, extras);
+    }
+
+    /// <summary>Whether LM Studio says the model can read pictures: true/false, or null when the server doesn't say (not LM Studio, or no answer).</summary>
+    public static async Task<bool?> ModelHasVision(ProviderSettings ps)
+    {
+        JObject list = await NativeRequest(ps, HttpMethod.Get, "api/v1/models", null, 5);
+        if (list?["models"] is not JArray models)
+        {
+            return null;
+        }
+        JToken m = models.FirstOrDefault(x => string.Equals(x["key"]?.ToString(), ps.Model, StringComparison.OrdinalIgnoreCase));
+        if (m?["capabilities"] is JObject caps && caps["vision"]?.Type == JTokenType.Boolean)
+        {
+            return (bool)caps["vision"];
+        }
+        return null;
     }
 
     /// <summary>Sends one chat request and returns the cleaned answer text.</summary>
     /// <param name="turns">The conversation after the instruction: user, assistant, user, ... (always an odd count, ending with a user turn).</param>
-    public static async Task<string> Complete(EnhancerSettings settings, string system, IList<string> turns, double temperature, CancellationToken cancel)
+    public static async Task<string> Complete(EnhancerSettings settings, string system, IList<string> turns, double temperature, CancellationToken cancel, RequestExtras extras = null)
     {
+        extras ??= new();
         ProviderSettings ps = settings.Current;
         if (string.IsNullOrWhiteSpace(ps.Model))
         {
             throw new InvalidOperationException($"no model chosen for {EnhancerSettings.ProviderNames.GetValueOrDefault(settings.Provider, settings.Provider)} - set one on the 'LLM Prompt Enhancer' tab");
         }
+        if (extras.ImageDataUrl is not null && await ModelHasVision(ps) == false)
+        {
+            throw new InvalidOperationException($"the model '{ps.Model}' can't read pictures (LM Studio shows no vision for it) - H3 needs one that can, to see the start picture");
+        }
         JArray messages = [new JObject() { ["role"] = "system", ["content"] = system }];
         for (int t = 0; t < turns.Count; t++)
         {
-            messages.Add(new JObject() { ["role"] = t % 2 == 0 ? "user" : "assistant", ["content"] = turns[t] });
+            JToken content = turns[t];
+            if (t == 0 && extras.ImageDataUrl is not null)
+            {
+                content = new JArray()
+                {
+                    new JObject() { ["type"] = "text", ["text"] = turns[t] },
+                    new JObject() { ["type"] = "image_url", ["image_url"] = new JObject() { ["url"] = extras.ImageDataUrl } }
+                };
+            }
+            messages.Add(new JObject() { ["role"] = t % 2 == 0 ? "user" : "assistant", ["content"] = content });
         }
         JObject payload = new()
         {
             ["model"] = ps.Model,
             ["messages"] = messages,
             ["temperature"] = temperature,
-            ["max_tokens"] = settings.MaxTokens,
+            ["max_tokens"] = Math.Max(settings.MaxTokens, extras.MinTokens),
             ["stream"] = false
         };
         if (settings.MinP > 0)
@@ -329,20 +365,26 @@ public static class LLMClient
                 throw new InvalidOperationException(ErrorText(200, body));
             }
             string content = json["choices"]?[0]?["message"]?["content"]?.ToString() ?? "";
-            string cleaned = Clean(content);
+            string cleaned = Clean(content, extras.KeepLayout);
+            string finish = json["choices"]?[0]?["finish_reason"]?.ToString();
             if (cleaned.Length == 0)
             {
-                string reason = json["choices"]?[0]?["finish_reason"]?.ToString();
-                throw new InvalidOperationException(reason == "length"
-                    ? $"the model used up all {settings.MaxTokens} tokens without an answer (a thinking model? raise 'Max answer length')"
+                throw new InvalidOperationException(finish == "length"
+                    ? $"the model used up all {Math.Max(settings.MaxTokens, extras.MinTokens)} tokens without an answer (a thinking model? raise 'Max answer length')"
                     : "the model gave an empty answer");
+            }
+            // An H3 prompt cut off in the middle would go to the video without its sound part.
+            if (extras.KeepLayout && finish == "length")
+            {
+                throw new InvalidOperationException($"the answer was cut off at {Math.Max(settings.MaxTokens, extras.MinTokens)} tokens - raise 'Max answer length' in Setup");
             }
             return cleaned;
         }
     }
 
     /// <summary>Strips reasoning blocks, code fences, quotes and "Here is ..." intros from an answer.</summary>
-    public static string Clean(string content)
+    /// <param name="keepLayout">Keep line breaks and blank lines (H3's layout); otherwise blank lines are joined into one paragraph.</param>
+    public static string Clean(string content, bool keepLayout = false)
     {
         string text = ThinkRegex.Replace(content ?? "", "");
         // An unclosed think block (cut off answer) - take what comes after a closing tag, if any.
@@ -362,6 +404,12 @@ public static class LLMClient
         if (text.Length > 1 && ((text[0] == '"' && text[^1] == '"') || (text[0] == '“' && text[^1] == '”') || (text[0] == '\'' && text[^1] == '\'')))
         {
             text = text[1..^1].Trim();
+        }
+        if (keepLayout)
+        {
+            // One blank line between parts, no runs of them.
+            text = Regex.Replace(text.Replace("\r\n", "\n"), @"\n[ \t]*\n(\s*\n)*", "\n\n");
+            return text.Trim();
         }
         // Prompts are one paragraph; models sometimes add blank lines.
         text = Regex.Replace(text, @"\s*\n\s*\n\s*", " ");

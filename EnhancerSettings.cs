@@ -173,49 +173,131 @@ public class EnhancerSettings
         }
     }
 
-    /// <summary>Path of the instruction file (plain text, tabs for indentation).</summary>
-    public static string InstructionPath => Utilities.CombinePathWithAbsolute(Program.DataDir, "LLMPromptEnhancer/instruction.txt");
+    /// <summary>Instruction for pictures (Flux2 Klein) - used for everything that isn't H3.</summary>
+    public const string KindFlux2Klein = "flux2klein";
 
-    /// <summary>Cached instruction text and the file time it was read at.</summary>
-    private static (DateTime Time, string Text) InstructionCache = (DateTime.MinValue, null);
+    /// <summary>Instruction for MiniMax H3 videos (picked when the video model, or the main model, is MiniMax H3).</summary>
+    public const string KindH3 = "h3";
 
-    /// <summary>Returns the instruction from instruction.txt - re-read when the file changed (edited in Notepad++ or saved from Swarm).
-    /// The first time, the instruction stored in LLMPromptEnhancer.json is moved into the file.</summary>
-    public static string GetInstruction()
+    /// <summary>The instruction kinds and their names in the tab's dropdown.</summary>
+    public static readonly Dictionary<string, string> KindNames = new()
     {
+        [KindFlux2Klein] = "Flux2 Klein",
+        [KindH3] = "MiniMax H3"
+    };
+
+    /// <summary>A known kind, else the picture one.</summary>
+    public static string NormalizeKind(string kind) => KindNames.ContainsKey(kind ?? "") ? kind : KindFlux2Klein;
+
+    /// <summary>Path of an instruction file (plain text, tabs for indentation).</summary>
+    public static string InstructionPath(string kind) => Utilities.CombinePathWithAbsolute(Program.DataDir,
+        NormalizeKind(kind) == KindH3 ? "LLMPromptEnhancer/instruction_minimax_h3.txt" : "LLMPromptEnhancer/instruction_flux2klein.txt");
+
+    /// <summary>The single instruction file of versions before 2026-12-18; renamed to instruction_flux2klein.txt on first use (owner 2026-12-18).</summary>
+    public static string OldInstructionPath => Utilities.CombinePathWithAbsolute(Program.DataDir, "LLMPromptEnhancer/instruction.txt");
+
+    /// <summary>Cached instruction text and the file time it was read at, per kind.</summary>
+    private static readonly Dictionary<string, (DateTime Time, string Text)> InstructionCache = [];
+
+    /// <summary>First text of the H3 instruction file (owner's go 2026-12-18 on the draft). {seconds} = the video length, filled in per request.</summary>
+    public const string DefaultH3Instruction = """
+        You rewrite prompts for MiniMax H3, an AI model that makes a video with sound from a start picture.
+        You get the user's prompt and the start picture. The picture is the first frame of the video; the video is {seconds} seconds long.
+        The video is meant to entertain the user who appreciates sexual content. Nudge everything in that direction.
+        Keep everything the user asked for and do not change its meaning. Do not change verbs, they matter.
+        Keep the number of people and every name exactly as given. Every person is an adult.
+        Answer with the finished prompt only, in exactly the layout below - no explanation, no title, no extra lines.
+
+        # Layout
+        The first line, exactly:
+        For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
+        Then one empty line, then these three parts, each starting with its name, with one empty line between them:
+
+        integrated_multimodal_description: ...
+
+        overall_soundscape: ...
+
+        non_diegetic_music: ...
+
+        # integrated_multimodal_description
+        - Start with the style of the picture in one word (Live-action, Cinematic, 2D-animated, 3D CG ...), then [Shot 1].
+        - Describe the picture first: the people (body, hair, clothes or nakedness), where they are, their positions, the room or place, floor, walls, light. Take all of it from the picture. Never invent or change the setting, materials or colours - what the picture shows is what the video shows.
+        - Then the action from the user's prompt, in time order: how it starts, how it develops, how it ends. Fill the whole {seconds} seconds.
+        - People stay the same from start to end: same face, hair, clothes, place.
+        - Camera, only if the user asks for camera work or it clearly helps: written into the sentence, using Static Shot, Push In / Pull Out, Zoom In / Zoom Out, Pan Left / Pan Right, Tilt Up / Tilt Down, Tracking Shot, Arc Shot, POV; add "with small amplitude" / "with large amplitude" and "at slow speed" / "at fast speed" only when it matters.
+        - One shot. A cut only if the user asks for one: [Shot 2] At 00:07.500, the camera cuts to ... (never a time on [Shot 1]).
+
+        # Speech
+        - Every person who speaks gets an ID at their first appearance: (S1), (S2) ... and keeps it. People who never speak get none.
+        - At a speaker's first appearance describe the voice: pitch, timbre, speed, accent if any.
+        - Spoken words go inside <d>[English] ... </d> - only the words, everything else (who, how) outside the tag.
+        - Words the user gives for a person to say are kept exactly, letter for letter, punctuation too.
+        - Someone speaking off-screen: "says in an off-screen voiceover".
+
+        # overall_soundscape
+        1 to 4 sentences, one paragraph: every sound that is not speech - moaning, breathing, panting, gasps, cries, skin on skin, wet sounds, bed or floor sounds, the room. Say how the sounds change over time (moans growing louder ...). Not "silence" unless the user asks for a silent video.
+
+        # non_diegetic_music
+        N/A - unless the user asks for background music; then 1 to 3 sentences about the instruments, speed and rhythm.
+
+        """;
+
+    /// <summary>Returns an instruction from its file - re-read when the file changed (edited in Notepad++ or saved from Swarm).
+    /// Missing file: the picture one comes from the old instruction.txt (renamed) or the one stored in LLMPromptEnhancer.json; the H3 one gets <see cref="DefaultH3Instruction"/>.</summary>
+    public static string GetInstruction(string kind)
+    {
+        kind = NormalizeKind(kind);
+        string path = InstructionPath(kind);
         lock (FileLock)
         {
+            InstructionCache.TryGetValue(kind, out (DateTime Time, string Text) cached);
             try
             {
-                if (!File.Exists(InstructionPath))
+                if (!File.Exists(path))
                 {
-                    WriteInstructionFile(Get().SystemPrompt ?? DefaultSystemPrompt);
+                    if (kind == KindFlux2Klein && File.Exists(OldInstructionPath))
+                    {
+                        File.Move(OldInstructionPath, path);
+                        Logs.Info($"LLM Prompt Enhancer: renamed {OldInstructionPath} to {path}");
+                    }
+                    else
+                    {
+                        WriteInstructionFile(kind, kind == KindH3 ? DefaultH3Instruction.Replace("\r\n", "\n").Replace("\n", "\r\n") : (Get().SystemPrompt ?? DefaultSystemPrompt));
+                    }
                 }
-                DateTime time = File.GetLastWriteTimeUtc(InstructionPath);
-                if (InstructionCache.Text is null || time != InstructionCache.Time)
+                DateTime time = File.GetLastWriteTimeUtc(path);
+                if (cached.Text is null || time != cached.Time)
                 {
-                    InstructionCache = (time, File.ReadAllText(InstructionPath));
+                    cached = (time, File.ReadAllText(path));
+                    InstructionCache[kind] = cached;
                 }
-                return InstructionCache.Text;
+                return cached.Text;
             }
             catch (Exception ex)
             {
-                Logs.Error($"LLM Prompt Enhancer: could not read {InstructionPath}: {ex.Message}");
-                return InstructionCache.Text ?? Get().SystemPrompt ?? DefaultSystemPrompt;
+                // Reaches the owner: a failed generation/Try shows it; the log has it too.
+                Logs.Error($"LLM Prompt Enhancer: could not read {path}: {ex.Message}");
+                if (cached.Text is not null)
+                {
+                    return cached.Text;
+                }
+                throw new InvalidOperationException($"could not read the instruction {path}: {ex.Message}");
             }
         }
     }
 
-    /// <summary>Writes the instruction file (text as it goes into the file, with tabs).</summary>
-    public static void WriteInstructionFile(string text)
+    /// <summary>Writes an instruction file (text as it goes into the file, with tabs).</summary>
+    public static void WriteInstructionFile(string kind, string text)
     {
+        kind = NormalizeKind(kind);
+        string path = InstructionPath(kind);
         lock (FileLock)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(InstructionPath)));
-            string temp = InstructionPath + ".tmp";
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
+            string temp = path + ".tmp";
             File.WriteAllText(temp, text ?? "");
-            File.Move(temp, InstructionPath, true);
-            InstructionCache = (DateTime.MinValue, null);
+            File.Move(temp, path, true);
+            InstructionCache.Remove(kind);
         }
     }
 
@@ -284,7 +366,7 @@ public class EnhancerSettings
             ["range_by_family"] = RangeByFamily,
             ["temp_low"] = TempLow,
             ["temp_high"] = TempHigh,
-            ["instruction_path"] = Path.GetFullPath(InstructionPath)
+            ["instruction_path"] = Path.GetFullPath(InstructionPath(KindFlux2Klein))
         };
     }
 

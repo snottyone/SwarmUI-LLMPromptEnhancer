@@ -78,7 +78,7 @@ class LLMPromptEnhancerUI {
         }
         navLink.addEventListener('click', () => {
             this.loadSettings();
-            this.loadInstructionPreview();
+            this.refreshKind();
         });
         this.hookTab();
     }
@@ -103,7 +103,8 @@ class LLMPromptEnhancerUI {
                 <span id="llmpe_save_state" class="llmpe-hint"></span>
             </div>
             <div class="llmpe-line">
-                <label>Instruction ${this.help('llmpe_instruction', 'Instruction', 'What the model is told to do with each prompt (its system message). Stored in instruction.txt in Swarm\'s Data folder - a plain text file you can also edit in Notepad++: a tab there is 3 spaces in the Edit popup. Lines starting with # are normal text and are sent to the model.<br>Swarm wildcards work in it, eg <code>Use these colours only for her clothes; you don\'t have to use all of them: &lt;wildcard:Data/Colour&gt;, &lt;wildcard:Data/Colour&gt;</code> - filled in for every image with the image\'s wildcard seed, so the model gets real dice rolls (a model asked to pick a colour always picks the same few).<br>Saving takes effect from the next image on.')}</label>
+                <label>Instruction ${this.help('llmpe_instruction', 'Instruction', 'What the model is told to do with each prompt (its system message). There are two: Flux2 Klein (pictures, instruction_flux2klein.txt) and MiniMax H3 (videos, instruction_minimax_h3.txt), both in Swarm\'s Data folder under LLMPromptEnhancer - plain text files you can also edit in Notepad++: a tab there is 3 spaces in the Edit popup. Lines starting with # are normal text and are sent to the model.<br>A generation picks by itself: MiniMax H3 when the video model (or the main model) is H3, else Flux2 Klein. The dropdown here follows the models too; pick the other one to look at or edit it.<br>MiniMax H3: the start picture (Init Image) goes to the model with the prompt, so the model must be able to read pictures; {seconds} in the instruction becomes the video length from Video Frames.<br>Swarm wildcards work in both, eg <code>Use these colours only for her clothes; you don\'t have to use all of them: &lt;wildcard:Data/Colour&gt;, &lt;wildcard:Data/Colour&gt;</code> - filled in for every image with the image\'s wildcard seed, so the model gets real dice rolls (a model asked to pick a colour always picks the same few).<br>Saving takes effect from the next image on.')}</label>
+                <select id="llmpe_kind" class="auto-dropdown"><option value="flux2klein">Flux2 Klein</option><option value="h3">MiniMax H3</option></select>
                 <button class="basic-button" id="llmpe_edit_instruction">Edit</button>
                 <span id="llmpe_instruction_info" class="llmpe-hint"></span>
             </div>
@@ -208,6 +209,14 @@ class LLMPromptEnhancerUI {
         getRequiredElementById('llmpe_list_models').addEventListener('click', () => this.listModels());
         getRequiredElementById('llmpe_save').addEventListener('click', () => this.saveTab());
         getRequiredElementById('llmpe_edit_instruction').addEventListener('click', () => this.openEditor());
+        getRequiredElementById('llmpe_kind').addEventListener('change', () => this.loadInstructionPreview());
+        // The dropdown follows the models: main model, video model, and the Image To Video group being switched on or off.
+        document.addEventListener('change', e => {
+            let id = e.target && e.target.id ? e.target.id : '';
+            if (id == 'input_model' || id == 'input_videomodel' || id.toLowerCase().includes('imagetovideo')) {
+                this.refreshKind();
+            }
+        });
         getRequiredElementById('llmpe_try_run').addEventListener('click', () => this.tryIt());
         // Swarm's recycle button only knows parameters: ours takes the shown image's wildcard seed.
         let reuse = document.querySelector('#llmpe_tab .seed-reuse-button');
@@ -482,9 +491,37 @@ class LLMPromptEnhancerUI {
 
     // ---------------------------------------------------------------- instruction
 
+    /** The page's generate parameters, as a generation would send them (null if Swarm can't give them right now). */
+    pageInput() {
+        try {
+            return getGenInput();
+        }
+        catch (e) {
+            console.log(`LLM Prompt Enhancer: could not read the page's parameters: ${e}`);
+            return null;
+        }
+    }
+
+    /** The instruction the dropdown shows: flux2klein or h3. */
+    currentKind() {
+        let elem = document.getElementById('llmpe_kind');
+        return elem ? elem.value : 'flux2klein';
+    }
+
+    /** Sets the dropdown to the instruction the current models use (as a generation picks it), then shows that instruction. */
+    refreshKind() {
+        let input = this.pageInput() || {};
+        genericRequest('LLMPromptEnhancerKind', { model: input.model || '', videomodel: input.videomodel || '' }, data => {
+            getRequiredElementById('llmpe_kind').value = data.kind;
+            this.loadInstructionPreview();
+        }, 0, e => {
+            getRequiredElementById('llmpe_instruction_info').textContent = e;
+        });
+    }
+
     /** Shows the first lines of the instruction and its line count. */
     loadInstructionPreview() {
-        genericRequest('LLMPromptEnhancerGetInstruction', {}, data => {
+        genericRequest('LLMPromptEnhancerGetInstruction', { kind: this.currentKind() }, data => {
             let lines = data.text.replaceAll('\r\n', '\n').split('\n');
             while (lines.length > 0 && lines[lines.length - 1].trim() == '') {
                 lines.pop();
@@ -498,7 +535,10 @@ class LLMPromptEnhancerUI {
 
     /** Opens the instruction editor. */
     openEditor() {
-        genericRequest('LLMPromptEnhancerGetInstruction', {}, data => {
+        let kind = this.currentKind();
+        genericRequest('LLMPromptEnhancerGetInstruction', { kind: kind }, data => {
+            this.editKind = kind;
+            document.querySelector('#llmpe_edit_modal .modal-title').textContent = `Edit LLM Instruction - ${kind == 'h3' ? 'MiniMax H3' : 'Flux2 Klein'}`;
             getRequiredElementById('llmpe_edit_text').value = data.text.replaceAll('\r\n', '\n');
             getRequiredElementById('llmpe_edit_path').textContent = `${data.path} - 3 spaces at a line start = 1 tab in the file`;
             getRequiredElementById('llmpe_edit_error').textContent = '';
@@ -601,7 +641,7 @@ class LLMPromptEnhancerUI {
     saveEditor() {
         let error = getRequiredElementById('llmpe_edit_error');
         error.textContent = 'saving...';
-        genericRequest('LLMPromptEnhancerSaveInstruction', { text: getRequiredElementById('llmpe_edit_text').value }, () => {
+        genericRequest('LLMPromptEnhancerSaveInstruction', { text: getRequiredElementById('llmpe_edit_text').value, kind: this.editKind || this.currentKind() }, () => {
             $('#llmpe_edit_modal').modal('hide');
             this.loadInstructionPreview();
         }, 0, e => {
@@ -617,7 +657,7 @@ class LLMPromptEnhancerUI {
         }
         let box = findParentOfClass(field, 'auto-input');
         let row = createDiv(null, 'llmpe-add-row');
-        row.innerHTML = `<button class="basic-button" id="llmpe_add_instruction" title="Append this text to the main instruction (instruction.txt)">Add</button><span class="llmpe-hint" id="llmpe_add_state"></span>`;
+        row.innerHTML = `<button class="basic-button" id="llmpe_add_instruction" title="Append this text to the main instruction the current models use (Flux2 Klein, or MiniMax H3 when the video model is H3)">Add</button><span class="llmpe-hint" id="llmpe_add_state"></span>`;
         box.after(row);
         getRequiredElementById('llmpe_add_instruction').addEventListener('click', () => {
             let state = getRequiredElementById('llmpe_add_state');
@@ -625,9 +665,15 @@ class LLMPromptEnhancerUI {
                 state.textContent = ' nothing to add';
                 return;
             }
-            genericRequest('LLMPromptEnhancerAddInstruction', { text: field.value }, () => {
-                state.textContent = ' added to the instruction';
-                this.loadInstructionPreview();
+            // The instruction the current models use, as a generation would pick it - not whatever the tab's dropdown was switched to.
+            let input = this.pageInput() || {};
+            genericRequest('LLMPromptEnhancerKind', { model: input.model || '', videomodel: input.videomodel || '' }, kindData => {
+                genericRequest('LLMPromptEnhancerAddInstruction', { text: field.value, kind: kindData.kind }, () => {
+                    state.textContent = ` added to the ${kindData.kinds[kindData.kind]} instruction`;
+                    this.refreshKind();
+                }, 0, e => {
+                    state.textContent = ` ${e}`;
+                });
             }, 0, e => {
                 state.textContent = ` ${e}`;
             });
@@ -685,10 +731,17 @@ class LLMPromptEnhancerUI {
             }
             state.textContent = `expansion ${done + 1} of ${count} (temperature ${temperature})...`;
             let started = Date.now();
-            genericRequest('LLMPromptEnhancerTry', { prompt: prompt, count: 1, wildcard_seed: seed, temperature: temperature, instruction: instruction }, data => {
+            // The page's parameters go along, so Try picks the same instruction and start picture as a generation would.
+            let genInput = this.pageInput();
+            genericRequest('LLMPromptEnhancerTry', { prompt: prompt, count: 1, wildcard_seed: seed, temperature: temperature, instruction: instruction, gen_input: genInput ? JSON.stringify(genInput) : '' }, data => {
+                if (data.error) {
+                    finish(data.error);
+                    return;
+                }
                 let r = data.results[0];
                 let block = createDiv(null, 'llmpe-try-result');
-                let html = `<div class="llmpe-try-head">#${done + 1} &middot; wildcard seed ${r.seed} &middot; ${((Date.now() - started) / 1000).toFixed(1)} s</div>`;
+                let kindText = r.kind ? ` &middot; ${escapeHtml(r.kind)}${r.h3 ? ` (${escapeHtml(r.h3)})` : ''}` : '';
+                let html = `<div class="llmpe-try-head">#${done + 1} &middot; wildcard seed ${r.seed}${kindText} &middot; ${((Date.now() - started) / 1000).toFixed(1)} s</div>`;
                 html += `<div><b>Interpreted Prompt</b>: ${escapeHtml(r.interpreted || '')}</div>`;
                 if (r.error) {
                     html += `<div class="llmpe-try-error">${escapeHtml(r.error)}</div>`;
@@ -883,7 +936,11 @@ let llmPromptEnhancer = new LLMPromptEnhancerUI();
 llmPromptEnhancer.injectTab();
 llmPromptEnhancer.addBarDropdown();
 llmpeWrapMetadataFormatter();
-postParamBuildSteps.push(() => llmPromptEnhancer.afterParamsBuilt());
+postParamBuildSteps.push(() => {
+    llmPromptEnhancer.afterParamsBuilt();
+    // The models are known now: the tab's instruction dropdown follows them.
+    llmPromptEnhancer.refreshKind();
+});
 sessionReadyCallbacks.push(() => {
     llmPromptEnhancer.loadSettings();
     llmPromptEnhancer.loadInstructionPreview();
