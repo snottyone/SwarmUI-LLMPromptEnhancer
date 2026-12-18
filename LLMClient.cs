@@ -407,9 +407,17 @@ public static class LLMClient
         }
         if (keepLayout)
         {
-            // One blank line between parts, no runs of them.
-            text = Regex.Replace(text.Replace("\r\n", "\n"), @"\n[ \t]*\n(\s*\n)*", "\n\n");
-            return text.Trim();
+            // One blank line between parts, no runs of them - a line of only spaces (any kind, eg no-break) counts as blank.
+            List<string> lines = [];
+            foreach (string line in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
+            {
+                string trimmed = line.Trim().Trim('\u200b', '\u200c', '\u200d', '\ufeff').Trim();
+                if (trimmed.Length > 0 || (lines.Count > 0 && lines[^1].Length > 0))
+                {
+                    lines.Add(trimmed);
+                }
+            }
+            return string.Join("\n", lines).Trim();
         }
         // Prompts are one paragraph; models sometimes add blank lines.
         text = Regex.Replace(text, @"\s*\n\s*\n\s*", " ");

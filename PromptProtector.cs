@@ -32,6 +32,9 @@ public class ProtectedPrompt
     /// <summary>Reads a wildcard file's first few options as examples, or null.</summary>
     public static Func<string, string> WildcardExampleSource = DefaultWildcardExamples;
 
+    /// <summary>H3 prompt words in angle brackets: &lt;Picture 1&gt;, &lt;scenetrans&gt;, &lt;cutoff&gt; (MiniMax's H3 prompt guide).</summary>
+    public static readonly Regex H3Markup = new(@"\G<\s*(?:picture\s*\d+|/?scenetrans|/?cutoff)\s*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
     /// <summary>Takes a prompt apart.</summary>
     /// <param name="prompt">The prompt as typed (or as filled in by SwarmUI).</param>
     /// <param name="wildcardExamples">Whether to show the model a few values of each wildcard file.</param>
@@ -45,6 +48,18 @@ public class ProtectedPrompt
         while (i < prompt.Length)
         {
             char c = prompt[i];
+            if (c == '<' && keepSpeech)
+            {
+                // H3's own words in angle brackets (<Picture 1>, <scenetrans>, <cutoff>) are prompt text for H3, not Swarm syntax:
+                // the model sees them as they are (hidden behind a placeholder, its hint text ended up in the answer, 2026-12-18).
+                Match h3Word = H3Markup.Match(prompt, i);
+                if (h3Word.Success && h3Word.Index == i)
+                {
+                    text.Append(h3Word.Value);
+                    i += h3Word.Length;
+                    continue;
+                }
+            }
             if (c == '<' && keepSpeech && string.Compare(prompt, i, "<d>", 0, 3, StringComparison.OrdinalIgnoreCase) == 0)
             {
                 int close = prompt.IndexOf("</d>", i + 3, StringComparison.OrdinalIgnoreCase);
